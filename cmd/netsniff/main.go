@@ -314,6 +314,7 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 	if err != nil {
 		res = &engine.Result{Target: target, Graph: asset.NewGraph(), Findings: finding.NewSet(), Failed: 1, Errors: []string{err.Error()}}
 		res.Graph.AddEndpoint(target)
+		res.Observations = []engine.Observation{engine.FailedObservation(target, err)}
 	}
 
 	res.StageElapsedMS = map[string]int64{"http": httpElapsed.Milliseconds(), "dns": dnsElapsed.Milliseconds()}

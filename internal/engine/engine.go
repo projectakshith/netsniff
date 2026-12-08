@@ -82,6 +82,7 @@ type SubdomainInventory struct {
 // endpoint is not a vulnerability, and collapsing the two is the single most
 // common confusion in recon tooling.
 type Result struct {
+	Observations   []Observation
 	StageElapsedMS map[string]int64
 	Subdomains     *SubdomainInventory
 	Skipped        int
@@ -143,12 +144,13 @@ func (e *Engine) Scan(ctx context.Context, target asset.Endpoint) (*Result, erro
 	}
 
 	res := &Result{
-		Target:   target,
-		Host:     snap.Host,
-		Page:     snap,
-		Graph:    asset.NewGraph(),
-		Findings: finding.NewSet(),
-		Fetched:  1,
+		Target:       target,
+		Host:         snap.Host,
+		Page:         snap,
+		Graph:        asset.NewGraph(),
+		Findings:     finding.NewSet(),
+		Fetched:      1,
+		Observations: []Observation{observe(target, resp)},
 	}
 
 	res.Graph.AddHost(snap.Host)
@@ -169,7 +171,6 @@ func (e *Engine) Scan(ctx context.Context, target asset.Endpoint) (*Result, erro
 	discovered = fresh
 
 	follow := e.selectEndpoints(discovered)
-	res.Skipped = len(discovered) - len(follow)
 	probePaths := e.probeEndpoints(target)
 
 	// Stages 2 and 3 share one worker pool. Merging them keeps the in-flight
@@ -186,9 +187,18 @@ func (e *Engine) Scan(ctx context.Context, target asset.Endpoint) (*Result, erro
 	for _, ep := range probePaths {
 		if !scheduled[ep.Key()] {
 			tasks = append(tasks, ep)
+			scheduled[ep.Key()] = true
 		}
 	}
 
+	for _, ep := range discovered[len(follow):] {
+		if !scheduled[ep.Key()] {
+			res.Observations = append(res.Observations, Observation{
+				RequestedURL: ep.String(), Outcome: "skipped", Reason: "endpoint limit",
+			})
+			res.Skipped++
+		}
+	}
 	e.runBatch(ctx, tasks, res)
 
 	return res, nil
@@ -258,7 +268,11 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 		workers = len(tasks)
 	}
 
-	work := make(chan asset.Endpoint)
+	work := make(chan int)
+	outcomes := make([]Observation, len(tasks))
+	for i, ep := range tasks {
+		outcomes[i] = Observation{RequestedURL: ep.String(), Outcome: "skipped", Reason: "scan interrupted"}
+	}
 	var (
 		wg      sync.WaitGroup
 		mu      sync.Mutex
@@ -271,7 +285,8 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for ep := range work {
+			for index := range work {
+				ep := tasks[index]
 				// Stop spending budget on a cancelled scan, but drain the
 				// channel so senders do not block.
 				if ctx.Err() != nil {
@@ -282,6 +297,7 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 
 				mu.Lock()
 				if err != nil {
+					outcomes[index] = FailedObservation(ep, err)
 					failed++
 					if e.opts.BatchProgress != nil {
 						e.opts.BatchProgress(fetched+failed, len(tasks))
@@ -297,6 +313,7 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 					e.opts.BatchProgress(fetched+failed, len(tasks))
 				}
 				mu.Unlock()
+				outcomes[index] = observe(ep, resp)
 
 				// Collect outside the lock: detectors do real work and must
 				// not serialise the whole pool. Merge under the lock because
@@ -315,9 +332,9 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 		}()
 	}
 
-	for _, ep := range tasks {
+	for index := range tasks {
 		select {
-		case work <- ep:
+		case work <- index:
 		case <-ctx.Done():
 			// Cancelled: stop dispatching.
 		}
@@ -325,6 +342,7 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 	close(work)
 	wg.Wait()
 
+	res.Observations = append(res.Observations, outcomes...)
 	res.Fetched += fetched
 	res.Failed += failed
 	res.Skipped += len(tasks) - fetched - failed
