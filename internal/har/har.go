@@ -44,12 +44,22 @@ type inventory struct {
 
 // Analyze produces a JSON inventory from one HAR capture.
 func Analyze(w io.Writer, r io.Reader) error {
-	body, err := io.ReadAll(io.LimitReader(r, maxCaptureBytes+1))
+	data, _, err := readCapture(r)
 	if err != nil {
 		return err
 	}
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(data)
+}
+
+func readCapture(r io.Reader) (inventory, json.RawMessage, error) {
+	body, err := io.ReadAll(io.LimitReader(r, maxCaptureBytes+1))
+	if err != nil {
+		return inventory{}, nil, err
+	}
 	if len(body) > maxCaptureBytes {
-		return errors.New("HAR exceeds 64 MiB")
+		return inventory{}, nil, errors.New("HAR exceeds 64 MiB")
 	}
 	var capture struct {
 		Log struct {
@@ -57,10 +67,10 @@ func Analyze(w io.Writer, r io.Reader) error {
 		} `json:"log"`
 	}
 	if err := json.Unmarshal(body, &capture); err != nil {
-		return fmt.Errorf("decode HAR: %w", err)
+		return inventory{}, nil, fmt.Errorf("decode HAR: %w", err)
 	}
 	if capture.Log.Entries == nil {
-		return errors.New("HAR is missing log.entries")
+		return inventory{}, nil, errors.New("HAR is missing log.entries")
 	}
 
 	out := inventory{Requests: len(capture.Log.Entries), Hosts: make(map[string]int), Routes: []*route{}}
@@ -98,7 +108,5 @@ func Analyze(w io.Writer, r io.Reader) error {
 		}
 		return a.Method < b.Method
 	})
-	encoder := json.NewEncoder(w)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(out)
+	return out, body, nil
 }
