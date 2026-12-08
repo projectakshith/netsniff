@@ -447,6 +447,16 @@ func TestExtractEndpointsStaysOnHost(t *testing.T) {
 	}
 }
 
+func TestExtractEndpointsSkipsMetadataAndUnrelatedAttributes(t *testing.T) {
+	body := `<meta name="viewport" content="width=device-width, initial-scale=1">
+		<a data-href="/ignored" href="/docs">Docs</a><script src="/app.js"></script>`
+	snap := harness(t, "https://example.com/", 200, nil, body)
+	got := ExtractEndpoints(snap, 0)
+	if len(got) != 2 || got[0].Path != "/app.js" || got[1].Path != "/docs" {
+		t.Fatalf("unexpected endpoints: %v", got)
+	}
+}
+
 func TestExtractEndpointsRespectsMax(t *testing.T) {
 	body := `<a href="/a">a</a><a href="/b">b</a><a href="/c">c</a>`
 	snap := harness(t, "https://example.com/", 200, nil, body)

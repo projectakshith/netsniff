@@ -186,7 +186,7 @@ func redact(s string) string {
 
 var (
 	// Href/src/action attributes, plus bare quoted paths.
-	attrPattern = regexp.MustCompile(`(?i)(?:href|src|action|data-url|data-api|content)\s*=\s*["']([^"'>]+)["']`)
+	attrPattern = regexp.MustCompile(`(?i)(?:^|[\s<])(?:href|src|action|data-url|data-api)\s*=\s*["']([^"'>]+)["']`)
 	// Absolute and relative URLs appearing in scripts or JSON.
 	urlPattern = regexp.MustCompile(`(?i)["'](/(?:api|v\d|graphql|rest|internal|admin)[^"'\s<>]*)["']`)
 )
