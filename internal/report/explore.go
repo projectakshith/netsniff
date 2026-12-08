@@ -20,7 +20,7 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 		return err
 	}
 	for {
-		if _, err := fmt.Fprint(r.w, "\n[1] findings  [2] hosts & dns  [3] api & endpoints\n[4] http & tls  [5] coverage  [0] overview\nsection or [enter] to finish › "); err != nil {
+		if _, err := fmt.Fprint(r.w, "\n  [1] findings  [2] dns  [3] endpoints  [4] server  [5] coverage\n  section or [enter] to finish › "); err != nil {
 			return err
 		}
 		if !reader.Scan() {
@@ -48,24 +48,21 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 // Overview prints the results most readers need before opening details.
 func (r *Writer) Overview(res *engine.Result) error {
 	buffer := bufio.NewWriter(r.w)
-	fmt.Fprintf(buffer, "\n%s  %s\n", r.colour(ansiBold, "scan overview"), res.Target.String())
-	serverBox(buffer, res)
-	overviewInventory(buffer, res)
-	table := tabwriter.NewWriter(buffer, 0, 0, 3, ' ', 0)
-	fmt.Fprintf(table, "\n  inventory\t%d hosts\t%d endpoints\n", res.Graph.HostCount(), res.Graph.EndpointCount())
-	fmt.Fprintf(table, "  coverage\t%d fetched\t%d failed · %d skipped\n", res.Fetched, res.Failed, res.Skipped)
-	counts := res.Findings.CountBySeverity()
-	fmt.Fprintf(table, "  findings\t%d total\t%d critical · %d high · %d medium\n",
-		res.Findings.Len(), counts[finding.SeverityCritical], counts[finding.SeverityHigh], counts[finding.SeverityMedium])
-	if err := table.Flush(); err != nil {
-		return err
-	}
+	view := *r
+	view.w = buffer
+	fmt.Fprintf(buffer, "\n  %s  %s  %s\n\n", r.colour(ansiBold+ansiCyan, "netsniff"),
+		r.colour(ansiDim, "/"), displayLine(res.Target.String(), 58))
+	view.serverBox(res)
+	view.overviewInventory(res)
+	fmt.Fprintf(buffer, "\n  %s  %s\n", r.colour(ansiBold, "coverage"),
+		r.colour(ansiDim, fmt.Sprintf("%d endpoints · %d fetched · %d failed · %d skipped",
+			res.Graph.EndpointCount(), res.Fetched, res.Failed, res.Skipped)))
 	if len(res.Errors) > 0 || (res.Subdomains != nil && res.Subdomains.CoverageNote != "") {
 		reason := "some checks failed"
 		if res.Subdomains != nil && res.Subdomains.CoverageNote != "" {
 			reason = "certificate discovery used a limited fallback"
 		}
-		fmt.Fprintf(buffer, "  partial coverage · %s [5]\n", reason)
+		fmt.Fprintf(buffer, "    %s\n", r.colour(ansiYellow, reason))
 	}
 	minimum := max(r.opt.MinimalSeverity, finding.SeverityMedium)
 	type findingGroup struct {
@@ -84,16 +81,17 @@ func (r *Writer) Overview(res *engine.Result) error {
 		}
 		countByGroup[group]++
 	}
-	if len(groups) > 0 {
-		fmt.Fprintln(buffer, "\n  top findings")
-	}
+	counts := res.Findings.CountBySeverity()
+	fmt.Fprintf(buffer, "\n  %s  %s\n", r.colour(ansiBold, "findings"),
+		r.colour(ansiDim, fmt.Sprintf("%d total · %d critical · %d high · %d medium",
+			res.Findings.Len(), counts[finding.SeverityCritical], counts[finding.SeverityHigh], counts[finding.SeverityMedium])))
 	for _, group := range groups[:min(3, len(groups))] {
 		suffix := ""
 		if count := countByGroup[group]; count > 1 {
 			suffix = fmt.Sprintf(" (%d observations)", count)
 		}
 		severity := r.colour(severityColour(group.severity), fmt.Sprintf("%-8s", group.severity))
-		fmt.Fprintf(buffer, "  %s  %s%s\n", severity, group.title, suffix)
+		fmt.Fprintf(buffer, "    %s  %s%s\n", severity, group.title, suffix)
 	}
 	return buffer.Flush()
 }

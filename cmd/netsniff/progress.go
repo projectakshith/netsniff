@@ -23,6 +23,7 @@ var stageNames = [stageCount]string{"http & tls", "dns", "subdomains"}
 type scanProgress struct {
 	mu       sync.Mutex
 	out      io.Writer
+	target   string
 	terminal bool
 	started  time.Time
 	active   [stageCount]time.Time
@@ -42,10 +43,8 @@ func isTerminal(w io.Writer) bool {
 }
 
 func newScanProgress(out io.Writer, target string, terminal bool) *scanProgress {
-	p := &scanProgress{out: out, terminal: terminal, started: time.Now()}
-	if terminal {
-		fmt.Fprintf(out, "\n  netsniff · %s\n", target)
-	} else {
+	p := &scanProgress{out: out, target: target, terminal: terminal, started: time.Now()}
+	if !terminal {
 		fmt.Fprintf(out, "\n  netsniff  target  %s\n\n", target)
 	}
 	if terminal {
@@ -88,7 +87,7 @@ func (p *scanProgress) draw(frame rune) {
 		active = append(active, name)
 	}
 	if len(active) > 0 {
-		fmt.Fprintf(p.out, "\r\x1b[2K  %c  %s   %s", frame, strings.Join(active, " · "), time.Since(p.started).Round(time.Second))
+		fmt.Fprintf(p.out, "\r\x1b[2K  %c  %s  ·  %s  ·  %s", frame, p.target, strings.Join(active, " · "), time.Since(p.started).Round(time.Second))
 	}
 }
 

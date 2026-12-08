@@ -2,7 +2,6 @@ package report
 
 import (
 	"fmt"
-	"io"
 	"mime"
 	"net/url"
 	"path"
@@ -13,8 +12,8 @@ import (
 	"github.com/projectakshith/netsniff/internal/engine"
 )
 
-func serverBox(w io.Writer, res *engine.Result) {
-	status, banner, tls, addresses := "unavailable", "unreported", "—", "unresolved"
+func (r *Writer) serverBox(res *engine.Result) {
+	status, banner, tls, address := "unavailable", "unreported", "—", "unresolved"
 	if res.Page != nil && res.Page.Response != nil {
 		resp := res.Page.Response
 		status = fmt.Sprintf("%d · %d ms", resp.Status, resp.Duration.Milliseconds())
@@ -22,51 +21,57 @@ func serverBox(w io.Writer, res *engine.Result) {
 			banner = value
 		}
 		if resp.TLS != nil {
-			tls = strings.ToLower(resp.TLS.VersionName()) + " · " + resp.TLS.Issuer
+			tls = strings.ToLower(resp.TLS.VersionName())
 		}
 	}
 	if len(res.Host.IPs) > 0 {
-		addresses = res.Host.IPs[0].String()
+		address = res.Host.IPs[0].String()
 		if rest := len(res.Host.IPs) - 1; rest > 0 {
-			addresses += fmt.Sprintf(" (+%d)", rest)
+			address += fmt.Sprintf(" +%d", rest)
 		}
 	}
-
-	const width = 58
-	border := strings.Repeat("─", width+2)
-	fmt.Fprintf(w, "\n  ╭%s╮\n", border)
-	for _, row := range []string{
-		"server details · http " + status, "server  " + banner,
-		"ip      " + addresses, "tls     " + tls,
+	const left, right = 25, 31
+	fmt.Fprintf(r.w, "  %s %s %s\n",
+		r.colour(ansiDim, "╭─"), r.colour(ansiBold, "server"),
+		r.colour(ansiDim, strings.Repeat("─", left+right-5)+"╮"))
+	for _, row := range [][2]string{
+		{"http  " + status, tls},
+		{"via   " + banner, "dns ip  " + address},
 	} {
-		line := displayLine(row, width)
-		fmt.Fprintf(w, "  │ %-*s │\n", width, line)
+		fmt.Fprintf(r.w, "  %s %-*s  %-*s %s\n",
+			r.colour(ansiDim, "│"), left, displayLine(row[0], left),
+			right, displayLine(row[1], right), r.colour(ansiDim, "│"))
 	}
-	fmt.Fprintf(w, "  ╰%s╯\n", border)
+	fmt.Fprintf(r.w, "  %s\n", r.colour(ansiDim, "╰"+strings.Repeat("─", left+right+4)+"╯"))
 }
 
-func overviewInventory(w io.Writer, res *engine.Result) {
+func (r *Writer) overviewInventory(res *engine.Result) {
 	const preview = 3
 	apis, docs := apiInventory(res)
-	fmt.Fprintf(w, "\n  api candidates (%d)\n", len(apis))
+	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "api candidates"), r.colour(ansiDim, fmt.Sprint(len(apis))))
+	if len(apis) == 0 {
+		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, "none observed"))
+	}
 	for _, entry := range apis[:min(preview, len(apis))] {
 		status := entry.Outcome
 		if entry.Status > 0 {
 			status = fmt.Sprint(entry.Status)
 		}
-		fmt.Fprintf(w, "  %-10s %s\n", status, displayLine(entry.RequestedURL, 60))
-	}
-	if more := len(apis) - preview; more > 0 {
-		fmt.Fprintf(w, "  +%d more · [3] api & endpoints\n", more)
+		fmt.Fprintf(r.w, "    %-40s %s\n", displayLine(overviewURL(res, entry.RequestedURL), 40), status)
 	}
 	if len(docs) > 0 {
-		fmt.Fprintf(w, "  api docs (%d)  %s\n", len(docs), displayLine(docs[0].RequestedURL, 53))
+		fmt.Fprintf(r.w, "    %-40s %s\n", displayLine(overviewURL(res, docs[0].RequestedURL), 40),
+			r.colour(ansiDim, fmt.Sprintf("docs · %d", len(docs))))
+	}
+	if more := len(apis) - preview; more > 0 {
+		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, fmt.Sprintf("+%d more in endpoints", more)))
 	}
 	sub := res.Subdomains
 	if sub == nil {
 		return
 	}
-	fmt.Fprintf(w, "\n  subdomains (%d discovered · %d resolved)\n", sub.Discovered, sub.Resolved)
+	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "subdomains"),
+		r.colour(ansiDim, fmt.Sprintf("%d resolved / %d discovered", sub.Resolved, sub.Discovered)))
 	domain := strings.ToLower(strings.TrimSuffix(sub.Domain, "."))
 	shown := 0
 	for _, host := range res.Graph.Hosts() {
@@ -77,18 +82,27 @@ func overviewInventory(w io.Writer, res *engine.Result) {
 		if len(host.IPs) > 0 {
 			status = host.IPs[0].String()
 			if rest := len(host.IPs) - 1; rest > 0 {
-				status += fmt.Sprintf(" (+%d)", rest)
+				status += fmt.Sprintf(" +%d", rest)
 			}
 		}
-		fmt.Fprintf(w, "  %-31s %s\n", displayLine(host.Name, 31), status)
+		fmt.Fprintf(r.w, "    %-40s %s\n", displayLine(host.Name, 40), status)
 		shown++
 		if shown == preview {
 			break
 		}
 	}
 	if more := sub.Discovered - shown; more > 0 {
-		fmt.Fprintf(w, "  +%d more · [2] hosts & dns\n", more)
+		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, fmt.Sprintf("+%d more in dns", more)))
 	}
+}
+
+func overviewURL(res *engine.Result, raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || res.Target.URL == nil || u.Host != res.Target.URL.Host ||
+		u.Scheme != res.Target.URL.Scheme || u.User != nil {
+		return raw
+	}
+	return u.RequestURI()
 }
 
 func apiInventory(res *engine.Result) (routes, docs []engine.Observation) {

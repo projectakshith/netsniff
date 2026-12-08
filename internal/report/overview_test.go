@@ -38,7 +38,7 @@ func TestOverviewPrioritizesServerAPIsAndSubdomains(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := output.String()
-	for _, expected := range []string{"╭", "server details", "server  fixture", "api candidates (1)", "/api/items", "api docs (1)", "/docs/reference/api", "Missing CSP (3 observations)", "subdomains (2 discovered · 1 resolved)", "app.example.com"} {
+	for _, expected := range []string{"╭", "server", "via   fixture", "api candidates  1", "/api/items", "docs · 1", "/docs/reference/api", "Missing CSP (3 observations)", "subdomains  1 resolved / 2 discovered", "app.example.com"} {
 		if !strings.Contains(got, expected) {
 			t.Errorf("missing %q in %s", expected, got)
 		}
