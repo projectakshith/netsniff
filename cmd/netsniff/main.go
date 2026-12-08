@@ -59,6 +59,7 @@ type config struct {
 	interactive bool
 	save        bool
 	saveRaw     bool
+	outDir      string
 	colour      bool
 	evidence    bool
 	assets      bool
@@ -105,12 +106,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	var output *report.Run
 	var archive *report.RawArchive
-	if cfg.saveRaw {
-		archive, err = report.NewRawArchive()
+	if cfg.save {
+		output, err = report.NewRun(cfg.outDir, target.Hostname())
 		if err != nil {
-			fmt.Fprintf(stderr, "netsniff: create raw archive: %v\n", err)
+			fmt.Fprintf(stderr, "netsniff: create run directory: %v\n", err)
 			return exitFailed
+		}
+		if cfg.saveRaw {
+			archive, err = output.NewRawArchive()
+			if err != nil {
+				fmt.Fprintf(stderr, "netsniff: create raw archive: %v\n", err)
+				return exitFailed
+			}
 		}
 	}
 	var progress *scanProgress
@@ -136,7 +145,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if cfg.save {
 		var path string
-		path, saveErr = report.Save(res)
+		path, saveErr = output.Save(res)
 		if saveErr != nil {
 			fmt.Fprintf(stderr, "netsniff: save report: %v\n", saveErr)
 		} else if !cfg.quiet && !cfg.json {
@@ -184,6 +193,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs := flag.NewFlagSet("netsniff", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
+	fs.StringVar(&cfg.outDir, "out-dir", "netsniff-runs", "directory for saved scan runs")
 	fs.BoolVar(&cfg.saveRaw, "save-raw", false, "archive response headers and bodies in local files")
 	fs.BoolVar(&cfg.save, "save", true, "save the json report locally")
 	fs.BoolVar(&cfg.interactive, "interactive", true, "browse report sections when using a terminal")

@@ -8,3 +8,4 @@ smith.exe
 *.jsonl
 *.sarif
 bin/
+netsniff-runs/

@@ -16,19 +16,12 @@ type RawArchive struct {
 	dir string
 }
 
-func NewRawArchive() (*RawArchive, error) {
-	dir, err := scanDir()
-	if err != nil {
+func (r *Run) NewRawArchive() (*RawArchive, error) {
+	dir := filepath.Join(r.dir, "responses")
+	if err := os.Mkdir(dir, 0700); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
-	}
-	archive, err := os.MkdirTemp(dir, "raw-*")
-	if err != nil {
-		return nil, err
-	}
-	return &RawArchive{dir: archive}, nil
+	return &RawArchive{dir: dir}, nil
 }
 
 // Capture writes one response and returns its path relative to the report.
