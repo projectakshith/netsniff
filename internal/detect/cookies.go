@@ -64,16 +64,12 @@ func (CookieDetector) Inspect(snap *asset.Snapshot) []finding.Finding {
 			))
 		}
 
-		if c.SameSite == "" || strings.EqualFold(c.SameSite, "none") {
-			sev := finding.SeverityInfo
-			if sess {
-				sev = finding.SeverityMedium
-			}
+		if c.SameSite == "" {
 			out = append(out, newFinding(CookieDetector{}, snap,
-				fmt.Sprintf("Cookie %q missing SameSite protection", c.Name),
-				sev, finding.ConfidenceConfirmed,
-				finding.CookieEvidence{Name: c.Name, Missing: "samesite", SameSite: c.SameSite, Secure: c.Secure, HTTPOnly: c.HTTPOnly},
-				"Without SameSite, the browser attaches this cookie to cross-site requests, enabling CSRF.",
+				fmt.Sprintf("Cookie %q has no explicit SameSite policy", c.Name),
+				finding.SeverityInfo, finding.ConfidenceConfirmed,
+				finding.CookieEvidence{Name: c.Name, Missing: "samesite", Secure: c.Secure, HTTPOnly: c.HTTPOnly},
+				"Cross-site behavior depends on browser defaults. Set a policy explicitly when the application requires consistent behavior.",
 			))
 		}
 	}

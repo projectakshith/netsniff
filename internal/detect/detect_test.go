@@ -289,8 +289,20 @@ func TestCookieDetectorFlagsNoFlags(t *testing.T) {
 	if !hasTitle(fs, `Cookie "theme" missing Secure`) {
 		t.Errorf("expected missing Secure, got %v", titles(fs))
 	}
-	if !hasTitle(fs, `Cookie "theme" missing SameSite protection`) {
+	if !hasTitle(fs, `Cookie "theme" has no explicit SameSite policy`) {
 		t.Errorf("expected missing SameSite, got %v", titles(fs))
+	}
+}
+
+func TestCookieDetectorDistinguishesDefaultAndExplicitCrossSitePolicy(t *testing.T) {
+	snap := harness(t, "https://example.com/", 200, nil, "")
+	snap.Response.Headers = http.Header{}
+	snap.Response.Headers.Add("Set-Cookie", "session_fixture=test; Secure; HttpOnly")
+	snap.Response.Headers.Add("Set-Cookie", "widget_session=test; SameSite=None; Secure; HttpOnly")
+	fs := CookieDetector{}.Inspect(snap)
+	if len(fs) != 1 || fs[0].Title != `Cookie "session_fixture" has no explicit SameSite policy` ||
+		fs[0].Severity != finding.SeverityInfo {
+		t.Fatalf("unexpected cookie findings: %+v", fs)
 	}
 }
 
