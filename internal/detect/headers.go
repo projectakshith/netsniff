@@ -49,33 +49,24 @@ func (HeaderDetector) Inspect(snap *asset.Snapshot) []finding.Finding {
 		))
 	}
 
-	if !resp.HasHeader("Content-Security-Policy") {
-		out = append(out, newFinding(d, snap,
-			"Missing Content-Security-Policy header",
-			finding.SeverityMedium, finding.ConfidenceConfirmed,
-			finding.HeaderEvidence{Name: "Content-Security-Policy", Present: false},
-			"No CSP leaves the browser with no restriction on script origins, so a single reflected injection becomes full script execution.",
-		))
+	if resp.IsHTML() {
+		if strings.TrimSpace(resp.Header("Content-Security-Policy")) == "" {
+			out = append(out, newFinding(d, snap,
+				"Missing Content-Security-Policy header",
+				finding.SeverityLow, finding.ConfidenceConfirmed,
+				finding.HeaderEvidence{Name: "Content-Security-Policy", Present: false},
+				"An enforcing Content-Security-Policy HTTP header adds defense in depth for this document.",
+			))
+		}
+		if !hasFrameOptions(resp) && !hasFrameAncestors(resp) {
+			out = append(out, newFinding(d, snap,
+				"Missing clickjacking protection",
+				finding.SeverityLow, finding.ConfidenceConfirmed,
+				finding.HeaderEvidence{Name: "X-Frame-Options", Value: resp.Header("X-Frame-Options"), Present: resp.HasHeader("X-Frame-Options")},
+				"This HTML response lacks a recognized framing restriction. Review whether the page should be embeddable.",
+			))
+		}
 	}
-
-	if !resp.HasHeader("Referrer-Policy") {
-		out = append(out, newFinding(d, snap,
-			"Missing Referrer-Policy header",
-			finding.SeverityInfo, finding.ConfidenceConfirmed,
-			finding.HeaderEvidence{Name: "Referrer-Policy", Present: false},
-			"URLs, including sensitive query parameters, may leak to third parties through the Referer header.",
-		))
-	}
-
-	if !resp.HasHeader("X-Frame-Options") && !hasFrameAncestors(resp) {
-		out = append(out, newFinding(d, snap,
-			"Missing clickjacking protection",
-			finding.SeverityLow, finding.ConfidenceConfirmed,
-			finding.HeaderEvidence{Name: "X-Frame-Options", Present: false},
-			"Neither X-Frame-Options nor a CSP frame-ancestors directive is set, so the page can be framed by an attacker for clickjacking.",
-		))
-	}
-
 	// Version disclosure shortcuts an attacker straight to a CVE list.
 	if server := resp.Header("Server"); server != "" && looksVersioned(server) {
 		out = append(out, newFinding(d, snap,
@@ -98,10 +89,34 @@ func (HeaderDetector) Inspect(snap *asset.Snapshot) []finding.Finding {
 	return out
 }
 
-// hasFrameAncestors reports whether a CSP frame-ancestors directive is set,
-// which makes X-Frame-Options redundant.
+func hasFrameOptions(resp *asset.Response) bool {
+	value := strings.ToUpper(strings.TrimSpace(resp.Header("X-Frame-Options")))
+	return value == "DENY" || value == "SAMEORIGIN"
+}
+
+// A frame-ancestors directive with a wildcard still permits framing.
 func hasFrameAncestors(resp *asset.Response) bool {
-	return strings.Contains(strings.ToLower(resp.Header("Content-Security-Policy")), "frame-ancestors")
+	for _, value := range resp.Headers.Values("Content-Security-Policy") {
+		for _, policy := range strings.Split(value, ",") {
+			for _, directive := range strings.Split(policy, ";") {
+				parts := strings.Fields(directive)
+				if len(parts) == 0 || !strings.EqualFold(parts[0], "frame-ancestors") {
+					continue
+				}
+				restricts := len(parts) > 1
+				for _, source := range parts[1:] {
+					if source == "*" {
+						restricts = false
+					}
+				}
+				if restricts {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
 }
 
 // looksVersioned reports whether a header value contains a version-like token.

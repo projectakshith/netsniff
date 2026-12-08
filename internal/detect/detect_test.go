@@ -108,7 +108,7 @@ func TestNilResponseYieldsNoFindings(t *testing.T) {
 // --- Headers ---
 
 func TestHeaderDetectorFlagsMissingHardening(t *testing.T) {
-	snap := harness(t, "https://example.com/", 200, nil, "")
+	snap := harness(t, "https://example.com/", 200, nil, "<!doctype html><html></html>")
 	fs := HeaderDetector{}.Inspect(snap)
 
 	for _, want := range []string{
@@ -135,12 +135,42 @@ func TestHeaderDetectorSkipsHSTSOnPlaintext(t *testing.T) {
 func TestHeaderDetectorRespectsCSPFrameAncestors(t *testing.T) {
 	snap := harness(t, "https://example.com/", 200, map[string]string{
 		"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
-	}, "")
+	}, "<!doctype html><html></html>")
 	fs := HeaderDetector{}.Inspect(snap)
 
 	// frame-ancestors makes X-Frame-Options redundant.
 	if hasTitle(fs, "Missing clickjacking protection") {
 		t.Error("flagged clickjacking despite a CSP frame-ancestors directive")
+	}
+}
+
+func TestHeaderDetectorLimitsDocumentChecksToHTML(t *testing.T) {
+	for _, kind := range []string{"application/json", "image/png", "text/css", "application/javascript"} {
+		t.Run(kind, func(t *testing.T) {
+			snap := harness(t, "https://example.com/resource", 200, map[string]string{"Content-Type": kind}, "fixture")
+			fs := HeaderDetector{}.Inspect(snap)
+			for _, title := range []string{"Missing Content-Security-Policy header", "Missing clickjacking protection", "Missing Referrer-Policy header"} {
+				if hasTitle(fs, title) {
+					t.Errorf("unexpected %q: %v", title, titles(fs))
+				}
+			}
+			if !hasTitle(fs, "Missing X-Content-Type-Options header") {
+				t.Fatal("missing the applicable MIME-sniffing check")
+			}
+		})
+	}
+}
+
+func TestHeaderDetectorRejectsIneffectiveFramePolicies(t *testing.T) {
+	for _, headers := range []map[string]string{
+		{"Content-Security-Policy": "frame-ancestors *"},
+		{"Content-Security-Policy": "default-src https://frame-ancestors.example.com"},
+		{"X-Frame-Options": "ALLOW-FROM https://example.com"},
+	} {
+		snap := harness(t, "https://example.com/", 200, headers, "<!doctype html><html></html>")
+		if !hasTitle(HeaderDetector{}.Inspect(snap), "Missing clickjacking protection") {
+			t.Errorf("accepted ineffective policy %v", headers)
+		}
 	}
 }
 
@@ -197,6 +227,15 @@ func TestCORSDetectorGrading(t *testing.T) {
 			},
 			want: "CORS policy trusts a specific origin with credentials",
 		},
+		{
+			name:    "non-credentialed origin",
+			headers: map[string]string{"Access-Control-Allow-Origin": "https://app.example.com"},
+			want:    "CORS policy names a specific origin",
+		},
+		{
+			name:    "origin containing a URL path",
+			headers: map[string]string{"Access-Control-Allow-Origin": "https://app.example.com/path"},
+		},
 	}
 
 	for _, c := range cases {
@@ -214,8 +253,8 @@ func TestCORSDetectorGrading(t *testing.T) {
 				t.Errorf("expected %q, got %v", c.want, titles(fs))
 			}
 			// A single CORS condition must not produce more than one finding.
-			if len(fs) != 1 {
-				t.Errorf("expected exactly 1 finding, got %d: %v", len(fs), titles(fs))
+			if len(fs) != 1 || fs[0].Severity != finding.SeverityInfo {
+				t.Errorf("expected one informational finding, got %+v", fs)
 			}
 		})
 	}

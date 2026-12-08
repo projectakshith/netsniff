@@ -1,79 +1,61 @@
 package detect
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/projectakshith/netsniff/internal/asset"
 	"github.com/projectakshith/netsniff/internal/finding"
 )
 
-// CORSDetector inspects cross-origin policy.
-//
-// CORS is dangerous in combination, never in isolation: a permissive origin
-// plus credentials turns any website into an authenticated client of this
-// one. Each combination is graded by how much it actually enables rather than
-// by how alarming the header looks.
+// CORSDetector records the policy visible on the captured response.
 type CORSDetector struct{}
 
 func (CORSDetector) ID() string                 { return "cors.policy" }
 func (CORSDetector) Category() finding.Category { return finding.CategoryCORS }
 
-func (CORSDetector) Inspect(snap *asset.Snapshot) []finding.Finding {
+func (d CORSDetector) Inspect(snap *asset.Snapshot) []finding.Finding {
 	resp := snap.Response
 	if resp == nil {
 		return nil
 	}
 
-	origin := resp.Header("Access-Control-Allow-Origin")
-	if origin == "" {
-		return nil
-	}
-
-	d := CORSDetector{}
-	credentials := strings.EqualFold(resp.Header("Access-Control-Allow-Credentials"), "true")
+	origin := strings.TrimSpace(resp.Header("Access-Control-Allow-Origin"))
+	credentials := strings.TrimSpace(resp.Header("Access-Control-Allow-Credentials")) == "true"
+	evidence := finding.HeaderEvidence{Name: "Access-Control-Allow-Origin", Value: origin, Present: true}
 
 	switch {
 	case origin == "*" && credentials:
-		// Browsers reject this pairing outright, so it is not directly
-		// exploitable. It is still worth reporting: it signals that the
-		// policy is authored carelessly, and a single browser change or a
-		// proxy that rewrites the origin would make it live.
 		return []finding.Finding{newFinding(d, snap,
 			"Wildcard CORS origin combined with credentials",
-			finding.SeverityHigh, finding.ConfidenceFirm,
-			finding.HeaderEvidence{Name: "Access-Control-Allow-Origin", Value: origin, Present: true},
-			"Access-Control-Allow-Origin: * is set together with Allow-Credentials: true. Browsers currently reject this combination, but it indicates broken CORS intent and becomes directly exploitable under any origin-rewriting proxy.",
+			finding.SeverityInfo, finding.ConfidenceConfirmed, evidence,
+			"Browsers block credentialed cross-origin reads with this combination. Requests without credentials can still read the response.",
 		)}
-
 	case origin == "*":
 		return []finding.Finding{newFinding(d, snap,
 			"Wildcard CORS origin",
-			finding.SeverityLow, finding.ConfidenceConfirmed,
-			finding.HeaderEvidence{Name: "Access-Control-Allow-Origin", Value: origin, Present: true},
-			"Any origin may read this unauthenticated response. Confirm the content is genuinely public.",
+			finding.SeverityInfo, finding.ConfidenceConfirmed, evidence,
+			"Browsers permit cross-origin reads of this response without credentials. This is expected for public resources.",
 		)}
-
-	case isAbsoluteOrigin(origin):
-		// A literal absolute origin cannot be proven to be an allowlist hit
-		// from a single request, so confidence is honestly Tentative.
-		sev := finding.SeverityInfo
-		conf := finding.ConfidenceTentative
-		detail := "The policy names a single absolute origin, which is correct if that origin is trusted."
-		if credentials {
-			sev = finding.SeverityMedium
-			detail = "A specific origin is trusted together with credentials. Any script running on that origin can read authenticated responses, so its compromise extends to this site."
-		}
+	case isAbsoluteOrigin(origin) && credentials:
 		return []finding.Finding{newFinding(d, snap,
 			"CORS policy trusts a specific origin with credentials",
-			sev, conf,
-			finding.HeaderEvidence{Name: "Access-Control-Allow-Origin", Value: origin, Present: true},
-			detail,
+			finding.SeverityInfo, finding.ConfidenceConfirmed, evidence,
+			"This response allows credentialed reads from the named origin. The captured response establishes the advertised policy for that origin.",
+		)}
+	case isAbsoluteOrigin(origin):
+		return []finding.Finding{newFinding(d, snap,
+			"CORS policy names a specific origin",
+			finding.SeverityInfo, finding.ConfidenceConfirmed, evidence,
+			"This response advertises cross-origin reads without credentials for the named origin.",
 		)}
 	}
-
 	return nil
 }
 
-func isAbsoluteOrigin(v string) bool {
-	return strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://")
+func isAbsoluteOrigin(value string) bool {
+	u, err := url.Parse(value)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") &&
+		u.Hostname() != "" && u.User == nil && u.Path == "" &&
+		u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
 }
