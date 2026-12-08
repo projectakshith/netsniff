@@ -109,6 +109,15 @@ func (p *scanProgress) endpoints(completed, total int) {
 	p.fetched, p.total = completed, total
 }
 
+func (p *scanProgress) ready(label, detail string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.terminal {
+		fmt.Fprint(p.out, "\r\x1b[2K")
+	}
+	fmt.Fprintf(p.out, "  %-5s %-12s %s\n", "ready", label, detail)
+}
+
 func (p *scanProgress) finish(stage scanStage, status, detail string) {
 	if p == nil {
 		return
@@ -119,7 +128,6 @@ func (p *scanProgress) finish(stage scanStage, status, detail string) {
 	p.active[stage] = time.Time{}
 	if p.terminal {
 		fmt.Fprint(p.out, "\r\x1b[2K")
-		return
 	}
 	fmt.Fprintf(p.out, "  %-5s %-12s %s  (%s)\n", status, stageNames[stage], detail, elapsed)
 }

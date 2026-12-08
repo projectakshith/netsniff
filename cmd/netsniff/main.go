@@ -308,6 +308,9 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 	}
 	if progress != nil {
 		opts.BatchProgress = progress.endpoints
+		opts.TargetFetched = func(response *asset.Response) {
+			progress.ready("target", fmt.Sprintf("http %d · %d ms", response.Status, response.Duration.Milliseconds()))
+		}
 	}
 	if archive != nil {
 		opts.Capture = archive.Capture
@@ -338,8 +341,12 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 		if len(dnsResult.Errors) > 0 {
 			status = "warn"
 		}
-		progress.finish(dnsStage, status, fmt.Sprintf("%d ips · %d ns · %d mx · %d txt",
-			len(dnsResult.Host.IPs), len(dnsResult.Host.NS), len(dnsResult.Host.MX), len(dnsResult.Host.TXT)))
+		detail := fmt.Sprintf("%d ips · %d ns · %d mx · %d txt",
+			len(dnsResult.Host.IPs), len(dnsResult.Host.NS), len(dnsResult.Host.MX), len(dnsResult.Host.TXT))
+		if len(dnsResult.Host.IPs) > 0 {
+			detail = dnsResult.Host.IPs[0].String() + " · " + detail
+		}
+		progress.finish(dnsStage, status, detail)
 	}()
 
 	if cfg.subdomains && isApexCandidate(target.Hostname()) {
@@ -358,8 +365,12 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 			if subErr != nil || subdomains.CoverageNote != "" || len(subdomains.Unknown)+len(subdomains.Unchecked) > 0 {
 				status = "warn"
 			}
-			progress.finish(subdomainStage, status, fmt.Sprintf("%d discovered · %d resolved · %d unchecked",
-				subdomains.Discovered, len(subdomains.Hosts), len(subdomains.Unchecked)))
+			detail := fmt.Sprintf("%d discovered · %d resolved · %d unchecked",
+				subdomains.Discovered, len(subdomains.Hosts), len(subdomains.Unchecked))
+			if subErr != nil && subdomains.Discovered == 0 {
+				detail = "discovery unavailable"
+			}
+			progress.finish(subdomainStage, status, detail)
 		}()
 	}
 

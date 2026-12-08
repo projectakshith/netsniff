@@ -10,8 +10,9 @@ import (
 )
 
 type fallbackSource struct {
-	primary   Source
-	secondary Source
+	primary    Source
+	secondary  Source
+	onFallback func()
 }
 
 type fallbackNotice string
@@ -22,6 +23,9 @@ func (s fallbackSource) Names(ctx context.Context, domain string) ([]string, err
 	names, primaryErr := s.primary.Names(ctx, domain)
 	if primaryErr == nil || ctx.Err() != nil {
 		return names, primaryErr
+	}
+	if s.onFallback != nil {
+		s.onFallback()
 	}
 	backup, err := s.secondary.Names(ctx, domain)
 	names = append(names, backup...)

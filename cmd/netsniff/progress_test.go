@@ -43,3 +43,24 @@ func TestProgressShowsLiveEndpointCount(t *testing.T) {
 		t.Fatalf("unexpected active stages: %q", got)
 	}
 }
+
+func TestTerminalProgressPublishesReadyResultsWhileAnotherStageRuns(t *testing.T) {
+	var out bytes.Buffer
+	p := &scanProgress{out: &out, terminal: true, started: time.Now()}
+	p.start(httpStage)
+	p.start(dnsStage)
+	p.start(subdomainStage)
+	p.ready("target", "http 200 · 35 ms")
+	p.finish(dnsStage, "ok", "192.0.2.1 · 1 ip")
+	p.finish(httpStage, "ok", "6 fetched")
+	p.draw('⠋')
+	text := out.String()
+	for _, want := range []string{"http 200 · 35 ms", "192.0.2.1", "6 fetched", "⠋"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in %q", want, text)
+		}
+	}
+	if !strings.Contains(strings.Split(text, "\n")[3], "subdomains") {
+		t.Fatalf("subdomains was no longer shown as active: %q", text)
+	}
+}

@@ -27,6 +27,8 @@ import (
 
 // Options configures a Scan.
 type Options struct {
+	// TargetFetched optionally publishes the target response before crawling links.
+	TargetFetched func(*asset.Response)
 	// Capture optionally archives each retained response and must be safe
 	// for concurrent calls.
 	Capture func(asset.Endpoint, *asset.Response) (string, error)
@@ -139,6 +141,10 @@ func (e *Engine) Scan(ctx context.Context, target asset.Endpoint) (*Result, erro
 	resp, err := e.client.Get(ctx, target)
 	if err != nil {
 		return nil, fmt.Errorf("engine: fetch target %s: %w", target, err)
+	}
+
+	if e.opts.TargetFetched != nil {
+		e.opts.TargetFetched(resp)
 	}
 
 	snap := &asset.Snapshot{

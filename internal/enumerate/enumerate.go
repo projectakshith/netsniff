@@ -108,8 +108,27 @@ func (f *Finder) Find(ctx context.Context, apex string) (*Result, error) {
 		return res, nil
 	}
 
-	names, err := f.source.Names(ctx, apex)
-	incomplete := err != nil
+	source := f.source
+	type sourceResult struct {
+		names []string
+		err   error
+	}
+	var additional chan sourceResult
+	startAdditional := func() {
+		additional = make(chan sourceResult, 1)
+		go func(ch chan<- sourceResult) {
+			names, err := f.opts.AdditionalFallback.Names(ctx, apex)
+			ch <- sourceResult{names, err}
+		}(additional)
+	}
+	if fallback, ok := source.(fallbackSource); ok && f.opts.AdditionalFallback != nil {
+		fallback.onFallback = startAdditional
+		source = fallback
+	}
+	names, err := source.Names(ctx, apex)
+	if err != nil && f.opts.AdditionalFallback != nil && additional == nil && ctx.Err() == nil {
+		startAdditional()
+	}
 	switch f.source.(type) {
 	case fallbackSource, CertificateTransparency:
 		res.Sources = []string{"crt.sh"}
@@ -124,9 +143,9 @@ func (f *Finder) Find(ctx context.Context, apex string) (*Result, error) {
 	} else if _, fallback := f.source.(fallbackSource); fallback && err != nil && len(names) > 0 {
 		res.Sources = []string{"Cert Spotter"}
 	}
-	if incomplete && f.opts.AdditionalFallback != nil && ctx.Err() == nil {
-		extra, extraErr := f.opts.AdditionalFallback.Names(ctx, apex)
-		extra = buildCandidates(apex, extra, nil)
+	if additional != nil {
+		result := <-additional
+		extra, extraErr := buildCandidates(apex, result.names, nil), result.err
 		if len(extra) > 0 {
 			names = append(names, extra...)
 			res.Sources = append(res.Sources, "subfinder")
