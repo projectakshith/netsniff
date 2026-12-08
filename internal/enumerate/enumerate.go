@@ -1,0 +1,225 @@
+// Package enumerate discovers subdomains of an apex domain.
+//
+// Discovery is passive-first: certificate transparency logs are queried
+// before any brute force, because CT gives real names that actually have
+// certificates rather than a wordlist guess. Brute force is an optional
+// second pass for names CT has not seen.
+//
+// Every candidate is then verified by DNS lookup, so the result contains only
+// names that genuinely resolve. A name in CT whose DNS was later removed is
+// reported as historical, not as a live host.
+package enumerate
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/projectakshith/netsniff/internal/asset"
+	"github.com/projectakshith/netsniff/internal/resolve"
+)
+
+// DefaultConcurrency caps simultaneous DNS lookups.
+const DefaultConcurrency = 20
+
+// Options configures enumeration.
+type Options struct {
+	// Concurrency caps simultaneous DNS lookups. Values below 1 use the
+	// default.
+	Concurrency int
+	// Words is the brute-force wordlist. Empty disables brute force, which is
+	// the default: CT alone is quiet and needs no guessing.
+	Words []string
+	// MaxCandidates caps how many names are verified, protecting against a
+	// CT log returning tens of thousands of names for a large domain.
+	MaxCandidates int
+}
+
+// UnlimitedCandidates disables the cap when set explicitly.
+const UnlimitedCandidates = -1
+
+// DefaultMaxCandidates bounds a CT sweep.
+const DefaultMaxCandidates = 500
+
+func (o Options) withDefaults() Options {
+	if o.Concurrency < 1 {
+		o.Concurrency = DefaultConcurrency
+	}
+	if o.MaxCandidates == 0 {
+		o.MaxCandidates = DefaultMaxCandidates
+	}
+	return o
+}
+
+// Finder discovers subdomains.
+type Finder struct {
+	resolver *resolve.Resolver
+	source   Source
+	opts     Options
+}
+
+// New returns a Finder. A nil source uses CertificateTransparency.
+func New(resolver *resolve.Resolver, source Source, opts Options) *Finder {
+	if resolver == nil {
+		resolver = resolve.New()
+	}
+	if source == nil {
+		source = CertificateTransparency{}
+	}
+	return &Finder{
+		resolver: resolver,
+		source:   source,
+		opts:     opts.withDefaults(),
+	}
+}
+
+// Result is the output of enumeration.
+type Result struct {
+	// Apex is the domain that was enumerated.
+	Apex string
+	// Hosts are verified, resolving subdomains, sorted by name.
+	Hosts []asset.Host
+	// Unresolved are names that were discovered but do not currently resolve.
+	// Kept because a stale name is still useful intelligence: it may be
+	// claimable, which is a real takeover risk.
+	Unresolved []string
+	// Candidates is how many names were checked.
+	Candidates int
+}
+
+// Find enumerates subdomains of apex.
+//
+// A failure in the passive source is returned with whatever was found so far
+// omitted; DNS verification failures are not errors, since a non-resolving
+// name is the normal outcome for most candidates.
+func (f *Finder) Find(ctx context.Context, apex string) (*Result, error) {
+	apex = normalize(apex)
+	res := &Result{Apex: apex}
+	if apex == "" {
+		return res, nil
+	}
+
+	names, err := f.source.Names(ctx, apex)
+	if err != nil && len(names) == 0 {
+		return res, err
+	}
+
+	candidates := buildCandidates(apex, names, f.opts.Words)
+	if f.opts.MaxCandidates != UnlimitedCandidates && len(candidates) > f.opts.MaxCandidates {
+		candidates = candidates[:f.opts.MaxCandidates]
+	}
+	res.Candidates = len(candidates)
+
+	hosts, unresolved := f.verify(ctx, candidates)
+	res.Hosts = hosts
+	res.Unresolved = unresolved
+	return res, err
+}
+
+// verify resolves every candidate concurrently.
+//
+// Worker count caps in-flight DNS queries; an unbounded fan-out over a large
+// CT result would swamp the resolver and get the scan rate-limited.
+func (f *Finder) verify(ctx context.Context, names []string) (hosts []asset.Host, unresolved []string) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+
+	workers := f.opts.Concurrency
+	if workers > len(names) {
+		workers = len(names)
+	}
+
+	type outcome struct {
+		host asset.Host
+		ok   bool
+	}
+
+	work := make(chan string)
+	results := make(chan outcome)
+
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for name := range work {
+				if ctx.Err() != nil {
+					continue
+				}
+				addrs, ok := f.resolver.Has(ctx, name)
+				results <- outcome{host: asset.Host{Name: name, IPs: addrs}, ok: ok}
+			}
+		}()
+	}
+
+	// Close results once every worker is done, so the collector terminates.
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	go func() {
+		defer close(work)
+		for _, n := range names {
+			select {
+			case work <- n:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	for r := range results {
+		if r.ok {
+			hosts = append(hosts, r.host)
+		} else {
+			unresolved = append(unresolved, r.host.Name)
+		}
+	}
+
+	sort.Slice(hosts, func(i, j int) bool { return hosts[i].Name < hosts[j].Name })
+	sort.Strings(unresolved)
+	return hosts, unresolved
+}
+
+// buildCandidates merges discovered names with the brute-force wordlist.
+func buildCandidates(apex string, names, words []string) []string {
+	seen := make(map[string]struct{}, len(names)+len(words))
+	out := make([]string, 0, len(names)+len(words))
+
+	add := func(name string) {
+		name = normalize(name)
+		if name == "" || name == apex || !strings.HasSuffix(name, "."+apex) {
+			return
+		}
+		if _, dup := seen[name]; dup {
+			return
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+
+	for _, n := range names {
+		add(n)
+	}
+	for _, w := range words {
+		w = normalize(w)
+		if w == "" {
+			continue
+		}
+		add(w + "." + apex)
+	}
+
+	sort.Strings(out)
+	return out
+}
+
+// normalize lowercases and strips a trailing dot or wildcard prefix.
+func normalize(name string) string {
+	name = strings.TrimSpace(strings.ToLower(name))
+	name = strings.TrimPrefix(name, "*.")
+	name = strings.TrimSuffix(name, ".")
+	return name
+}
