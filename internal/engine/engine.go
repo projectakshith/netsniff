@@ -52,7 +52,7 @@ func (o Options) withDefaults() Options {
 	if o.Concurrency < 1 {
 		o.Concurrency = 8
 	}
-	if o.MaxEndpoints == 0 {
+	if o.MaxEndpoints < 1 && o.MaxEndpoints != UnlimitedEndpoints {
 		o.MaxEndpoints = 100
 	}
 	if o.MaxEndpointsPerPage <= 0 {
@@ -61,17 +61,29 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
+// SubdomainInventory summarizes certificate discovery and DNS verification.
+type SubdomainInventory struct {
+	Domain     string   `json:"domain"`
+	Discovered int      `json:"discovered"`
+	Resolved   int      `json:"resolved"`
+	Unresolved []string `json:"unresolved,omitempty"`
+	Unknown    []string `json:"unknown,omitempty"`
+	Unchecked  []string `json:"unchecked,omitempty"`
+}
+
 // Result is the complete output of one scan.
 //
 // Findings and Assets are reported separately and never mixed: a discovered
 // endpoint is not a vulnerability, and collapsing the two is the single most
 // common confusion in recon tooling.
 type Result struct {
-	Target   asset.Endpoint
-	Host     asset.Host
-	Page     *asset.Snapshot // the initially requested page
-	Graph    *asset.Graph
-	Findings *finding.Set
+	Subdomains *SubdomainInventory
+	Skipped    int
+	Target     asset.Endpoint
+	Host       asset.Host
+	Page       *asset.Snapshot // the initially requested page
+	Graph      *asset.Graph
+	Findings   *finding.Set
 
 	// Fetched counts responses successfully retrieved.
 	Fetched int
@@ -120,7 +132,7 @@ func (e *Engine) Scan(ctx context.Context, target asset.Endpoint) (*Result, erro
 
 	snap := &asset.Snapshot{
 		Host:     asset.Host{Name: target.Hostname()},
-		Endpoint: target,
+		Endpoint: resp.Endpoint,
 		Response: resp,
 	}
 
@@ -135,17 +147,23 @@ func (e *Engine) Scan(ctx context.Context, target asset.Endpoint) (*Result, erro
 
 	res.Graph.AddHost(snap.Host)
 	res.Graph.AddEndpoint(target)
+	res.Graph.AddEndpoint(resp.Endpoint)
 
 	// Target detectors run inline: the result is needed immediately to decide
 	// what to fetch next.
 	e.runDetectors(snap, res)
 
 	discovered := detect.ExtractEndpoints(snap, e.opts.MaxEndpointsPerPage)
+	fresh := discovered[:0]
 	for _, ep := range discovered {
-		res.Graph.AddEndpoint(ep)
+		if res.Graph.AddEndpoint(ep) {
+			fresh = append(fresh, ep)
+		}
 	}
+	discovered = fresh
 
-	follow := e.selectEndpoints(discovered, target)
+	follow := e.selectEndpoints(discovered)
+	res.Skipped = len(discovered) - len(follow)
 	probePaths := e.probeEndpoints(target)
 
 	// Stages 2 and 3 share one worker pool. Merging them keeps the in-flight
@@ -153,7 +171,17 @@ func (e *Engine) Scan(ctx context.Context, target asset.Endpoint) (*Result, erro
 	// would double the real concurrency and hammer the target.
 	tasks := make([]asset.Endpoint, 0, len(follow)+len(probePaths))
 	tasks = append(tasks, follow...)
-	tasks = append(tasks, probePaths...)
+	scheduled := make(map[string]bool, len(follow)+2)
+	scheduled[target.Key()] = true
+	scheduled[resp.Endpoint.Key()] = true
+	for _, ep := range follow {
+		scheduled[ep.Key()] = true
+	}
+	for _, ep := range probePaths {
+		if !scheduled[ep.Key()] {
+			tasks = append(tasks, ep)
+		}
+	}
 
 	e.runBatch(ctx, tasks, res)
 
@@ -161,7 +189,7 @@ func (e *Engine) Scan(ctx context.Context, target asset.Endpoint) (*Result, erro
 }
 
 // selectEndpoints applies the global cap to the follow set.
-func (e *Engine) selectEndpoints(discovered []asset.Endpoint, target asset.Endpoint) []asset.Endpoint {
+func (e *Engine) selectEndpoints(discovered []asset.Endpoint) []asset.Endpoint {
 	if e.opts.MaxEndpoints == UnlimitedEndpoints {
 		return discovered
 	}
@@ -260,7 +288,7 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 				// crash the process.
 				found := e.collect(&asset.Snapshot{
 					Host:     res.Host,
-					Endpoint: ep,
+					Endpoint: resp.Endpoint,
 					Response: resp,
 				})
 
@@ -283,7 +311,8 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 
 	res.Fetched += fetched
 	res.Failed += failed
-	res.Errors = errs
+	res.Skipped += len(tasks) - fetched - failed
+	res.Errors = append(res.Errors, errs...)
 }
 
 // collect runs every detector over one snapshot and returns their findings.

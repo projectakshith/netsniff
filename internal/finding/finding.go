@@ -175,7 +175,10 @@ func (s *Set) Sorted() []Finding {
 		if a.Title != b.Title {
 			return a.Title < b.Title
 		}
-		return a.Asset.URL < b.Asset.URL
+		if a.Asset.URL != b.Asset.URL {
+			return a.Asset.URL < b.Asset.URL
+		}
+		return a.ID < b.ID
 	})
 	return out
 }
