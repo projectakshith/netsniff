@@ -22,7 +22,7 @@ func TestProgressPlainOutputHandlesConcurrentStages(t *testing.T) {
 	progress.close()
 
 	got := out.String()
-	for _, want := range []string{"netsniff  /  example.com", "HTTP & TLS", "DNS", "Subdomains"} {
+	for _, want := range []string{"NETSNIFF", "Every response tells a story.", "Target  example.com", "HTTP & TLS", "DNS", "Subdomains"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}

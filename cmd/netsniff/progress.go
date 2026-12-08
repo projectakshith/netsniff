@@ -44,7 +44,15 @@ func isTerminal(w io.Writer) bool {
 
 func newScanProgress(out io.Writer, target string, terminal bool) *scanProgress {
 	p := &scanProgress{out: out, terminal: terminal, colour: terminal && os.Getenv("NO_COLOR") == "", started: time.Now()}
-	fmt.Fprintf(out, "\n  netsniff  /  %s\n\n", target)
+	const tagline = "Every response tells a story."
+	const width = len(tagline)
+	border := strings.Repeat("─", width+4)
+	title := fmt.Sprintf("%-*s", width, "NETSNIFF")
+	if p.colour {
+		title = "\x1b[1;36m" + title + "\x1b[0m"
+	}
+	fmt.Fprintf(out, "\n  ╭%s╮\n  │  %s  │\n  │  %s  │\n  ╰%s╯\n  Target  %s\n\n",
+		border, title, tagline, border, target)
 	if terminal {
 		p.stop = make(chan struct{})
 		p.done = make(chan struct{})
