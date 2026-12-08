@@ -129,7 +129,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		})
 		write := w.Write
 		inFile, _ := stdin.(*os.File)
-		if cfg.interactive && !cfg.quiet && !cfg.assets && !cfg.evidence &&
+		if cfg.interactive &&
 			inFile != nil && isTerminal(inFile) && isTerminal(stdout) {
 			// Let Ctrl-C exit the explorer after the scan has completed.
 			stop()

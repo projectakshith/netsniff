@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
+
+	"github.com/projectakshith/netsniff/internal/finding"
 	"strings"
 
 	"github.com/projectakshith/netsniff/internal/engine"
@@ -63,9 +66,7 @@ func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice s
 	title := ""
 	switch choice {
 	case "1":
-		title = "findings"
-		section.opt.ShowEvidence = true
-		section.findings(res)
+		return r.exploreFindings(reader, res)
 	case "2":
 		title = "hosts & dns"
 		section.hosts(res)
@@ -116,6 +117,62 @@ func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice s
 		}
 	}
 	return nil
+}
+
+func (r *Writer) exploreFindings(reader *bufio.Scanner, res *engine.Result) error {
+	var findings []finding.Finding
+	for _, item := range res.Findings.Sorted() {
+		if item.Severity >= r.opt.MinimalSeverity {
+			findings = append(findings, item)
+		}
+	}
+	if len(findings) == 0 {
+		_, err := fmt.Fprintln(r.w, "\nno findings at the selected severity.")
+		return err
+	}
+
+	const pageSize = 10
+	start := 0
+	for {
+		end := min(start+pageSize, len(findings))
+		if _, err := fmt.Fprintf(r.w, "\nfindings  %d–%d of %d\n\n", start+1, end, len(findings)); err != nil {
+			return err
+		}
+		for i, item := range findings[start:end] {
+			if _, err := fmt.Fprintf(r.w, "  [%d] %-8s %s\n", start+i+1, item.Severity, item.Title); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprint(r.w, "\nenter a finding number · [n] next · [p] previous · [b] back › "); err != nil {
+			return err
+		}
+		if !reader.Scan() {
+			return reader.Err()
+		}
+		switch answer := strings.ToLower(strings.TrimSpace(reader.Text())); answer {
+		case "", "b":
+			return nil
+		case "n":
+			if end < len(findings) {
+				start = end
+			}
+		case "p":
+			start = max(0, start-pageSize)
+		default:
+			index, err := strconv.Atoi(answer)
+			if err != nil || index < start+1 || index > end {
+				continue
+			}
+			var body bytes.Buffer
+			detail := *r
+			detail.w = &body
+			detail.opt.ShowEvidence = true
+			detail.finding(findings[index-1], index)
+			if _, err := io.Copy(r.w, &body); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 func (r *Writer) hosts(res *engine.Result) {
