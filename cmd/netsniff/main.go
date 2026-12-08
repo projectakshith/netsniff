@@ -144,7 +144,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs.BoolVar(&cfg.evidence, "evidence", false, "show the evidence behind each finding")
 	fs.BoolVar(&cfg.assets, "assets", false, "list every discovered endpoint")
 	fs.BoolVar(&cfg.probes, "probes", false, "probe well-known sensitive paths (louder on the target)")
-	fs.BoolVar(&cfg.subdomains, "subdomains", true, "discover subdomains via crt.sh and verify their DNS")
+	fs.BoolVar(&cfg.subdomains, "subdomains", true, "discover subdomains via certificate logs and verify their DNS")
 	fs.BoolVar(&cfg.insecure, "insecure", false, "skip TLS verification but still report the failure")
 	fs.DurationVar(&cfg.timeout, "timeout", 60*time.Second, "overall scan deadline")
 	fs.IntVar(&cfg.concurrency, "concurrency", 8, "maximum simultaneous requests")
@@ -265,7 +265,7 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 			defer wg.Done()
 			subdomains, subErr = enumerate.New(nil, nil, enumerate.Options{}).Find(ctx, target.Hostname())
 			status := "OK"
-			if subErr != nil || len(subdomains.Unknown)+len(subdomains.Unchecked) > 0 {
+			if subErr != nil || subdomains.CoverageNote != "" || len(subdomains.Unknown)+len(subdomains.Unchecked) > 0 {
 				status = "WARN"
 			}
 			progress.finish(subdomainStage, status, fmt.Sprintf("%d discovered · %d resolved · %d unchecked",
@@ -299,7 +299,7 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 			res.Graph.AddHost(host)
 		}
 		res.Subdomains = &engine.SubdomainInventory{
-			Domain: subdomains.Apex, Discovered: subdomains.Discovered, Resolved: len(subdomains.Hosts),
+			CoverageNote: subdomains.CoverageNote, Domain: subdomains.Apex, Discovered: subdomains.Discovered, Resolved: len(subdomains.Hosts),
 			Unresolved: subdomains.Unresolved, Unknown: subdomains.Unknown,
 			Unchecked: subdomains.Unchecked,
 		}

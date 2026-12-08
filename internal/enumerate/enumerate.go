@@ -69,7 +69,7 @@ func New(resolver *resolve.Resolver, source Source, opts Options) *Finder {
 		resolver = resolve.New()
 	}
 	if source == nil {
-		source = CertificateTransparency{}
+		source = fallbackSource{primary: CertificateTransparency{}, secondary: CertSpotter{}}
 	}
 	return &Finder{
 		resolver: resolver,
@@ -81,7 +81,8 @@ func New(resolver *resolve.Resolver, source Source, opts Options) *Finder {
 // Result is the output of enumeration.
 type Result struct {
 	// Apex is the domain that was enumerated.
-	Apex string
+	Apex         string
+	CoverageNote string
 	// Hosts are verified, resolving subdomains, sorted by name.
 	Hosts []asset.Host
 	// Unresolved are names that were discovered but do not currently resolve.
@@ -107,6 +108,11 @@ func (f *Finder) Find(ctx context.Context, apex string) (*Result, error) {
 	}
 
 	names, err := f.source.Names(ctx, apex)
+	var notice fallbackNotice
+	if errors.As(err, &notice) {
+		res.CoverageNote = notice.Error()
+		err = nil
+	}
 	if err != nil && len(names) == 0 {
 		return res, err
 	}

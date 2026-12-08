@@ -197,6 +197,9 @@ func (r *Writer) assets(res *engine.Result) {
 	if subdomains := res.Subdomains; subdomains != nil {
 		fmt.Fprintf(r.w, "subdomains %d discovered, %d resolved, %d unresolved, %d lookup errors, %d unchecked\n",
 			subdomains.Discovered, subdomains.Resolved, len(subdomains.Unresolved), len(subdomains.Unknown), len(subdomains.Unchecked))
+		if subdomains.CoverageNote != "" {
+			fmt.Fprintf(r.w, "  %s\n", subdomains.CoverageNote)
+		}
 	}
 
 	if r.opt.ShowAssets {

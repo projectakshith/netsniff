@@ -36,7 +36,7 @@ type CertificateTransparency struct {
 const (
 	defaultCTEndpoint = "https://crt.sh/"
 	// ctTimeout bounds the whole query, including the large JSON body.
-	ctTimeout = 20 * time.Second
+	ctTimeout = 7 * time.Second
 	// maxCTBody caps the response so a hostile or broken endpoint cannot
 	// exhaust memory.
 	maxCTBody = 8 << 20 // 8 MiB
@@ -53,11 +53,6 @@ func (c CertificateTransparency) Names(ctx context.Context, apex string) ([]stri
 		endpoint = defaultCTEndpoint
 	}
 
-	client := c.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: ctTimeout}
-	}
-
 	cctx, cancel := context.WithTimeout(ctx, ctTimeout)
 	defer cancel()
 
@@ -71,45 +66,11 @@ func (c CertificateTransparency) Names(ctx context.Context, apex string) ([]stri
 	query.Set("q", "%."+apex)
 	query.Set("output", "json")
 	reqURL.RawQuery = query.Encode()
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, reqURL.String(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("enumerate: build CT request: %w", err)
-	}
-	req.Header.Set("User-Agent", "netsniff/0.1 (+https://github.com/projectakshith/netsniff)")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("enumerate: query CT for %s: %w", apex, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		// Drain a little so the connection can be reused, then report.
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("enumerate: CT returned HTTP %d for %s", resp.StatusCode, apex)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCTBody+1))
-	if err != nil {
-		return nil, fmt.Errorf("enumerate: read CT response: %w", err)
-	}
-
-	if len(body) > maxCTBody {
-		return nil, fmt.Errorf("enumerate: CT response exceeded %d bytes", maxCTBody)
-	}
-
-	// crt.sh returns JSON null for a domain with no logged certificates.
-	trimmed := strings.TrimSpace(string(body))
-	if trimmed == "" || trimmed == "null" {
-		return nil, nil
-	}
-
 	var rows []struct {
 		NameValue string `json:"name_value"`
 	}
-	if err := json.Unmarshal(body, &rows); err != nil {
-		return nil, fmt.Errorf("enumerate: decode CT response for %s: %w", apex, err)
+	if err := readCTJSON(cctx, c.HTTPClient, reqURL, &rows); err != nil {
+		return nil, fmt.Errorf("crt.sh: %w", err)
 	}
 
 	// name_value holds newline-separated names, sometimes with wildcards.
@@ -124,6 +85,36 @@ func (c CertificateTransparency) Names(ctx context.Context, apex string) ([]stri
 		}
 	}
 	return out, nil
+}
+
+func readCTJSON(ctx context.Context, client *http.Client, endpoint *url.URL, out any) error {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "netsniff/0.1 (+https://github.com/projectakshith/netsniff)")
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCTBody+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > maxCTBody {
+		return fmt.Errorf("response exceeded %d bytes", maxCTBody)
+	}
+	return json.Unmarshal(body, out)
 }
 
 // StaticSource returns a fixed set of names. Used by tests.
