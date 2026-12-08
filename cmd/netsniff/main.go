@@ -55,6 +55,7 @@ func main() {
 type config struct {
 	target      string
 	json        bool
+	quiet       bool
 	colour      bool
 	evidence    bool
 	assets      bool
@@ -93,11 +94,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	if !cfg.json {
-		fmt.Fprintf(stderr, "scanning %s ...\n", target)
+	var progress *scanProgress
+	if !cfg.json && !cfg.quiet {
+		progress = newScanProgress(stderr, target.Hostname(), isTerminal(stderr))
 	}
 
-	res, err := scan(ctx, cfg, target)
+	res, err := scan(ctx, cfg, target, progress)
+	progress.close()
 	if err != nil {
 		fmt.Fprintf(stderr, "netsniff: %v\n", err)
 	}
@@ -110,7 +113,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	} else {
 		w := report.NewWriter(stdout, report.Options{
-			Colour:          cfg.colour,
+			Colour:          cfg.colour || (isTerminal(stdout) && os.Getenv("NO_COLOR") == ""),
 			ShowEvidence:    cfg.evidence,
 			MinimalSeverity: cfg.minSeverity,
 			ShowAssets:      cfg.assets,
@@ -134,8 +137,9 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs := flag.NewFlagSet("netsniff", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
+	fs.BoolVar(&cfg.quiet, "quiet", false, "suppress scan progress")
 	fs.BoolVar(&cfg.json, "json", false, "emit the full machine-readable JSON report")
-	fs.BoolVar(&cfg.colour, "colour", false, "enable ANSI colour (also: -color)")
+	fs.BoolVar(&cfg.colour, "colour", false, "force ANSI colour (also: -color)")
 	fs.BoolVar(&cfg.colour, "color", false, "alias for -colour")
 	fs.BoolVar(&cfg.evidence, "evidence", false, "show the evidence behind each finding")
 	fs.BoolVar(&cfg.assets, "assets", false, "list every discovered endpoint")
@@ -215,8 +219,8 @@ func parseTarget(raw string) (asset.Endpoint, error) {
 // concurrently with it. That is the whole speed argument for the design: one
 // round trip to the target pays for many detectors, and the slow external
 // lookups overlap instead of queueing behind it.
-func scan(ctx context.Context, cfg config, target asset.Endpoint) (*engine.Result, error) {
-	eng := engine.New(engine.Options{
+func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scanProgress) (*engine.Result, error) {
+	opts := engine.Options{
 		Concurrency:  cfg.concurrency,
 		MaxEndpoints: cfg.maxPages,
 		Probes:       cfg.probes,
@@ -224,7 +228,11 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint) (*engine.Resul
 			Insecure:  cfg.insecure,
 			UserAgent: cfg.userAgent,
 		},
-	})
+	}
+	if progress != nil {
+		opts.BatchProgress = progress.endpoints
+	}
+	eng := engine.New(opts)
 
 	// Workers return their data instead of writing into res: Result and its
 	// Graph are not safe for concurrent mutation, so a shared write here would
@@ -236,21 +244,46 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint) (*engine.Resul
 		subErr     error
 	)
 
+	progress.start(httpStage)
+	progress.start(dnsStage)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		dnsResult = resolveHost(ctx, eng, target)
+		status := "OK"
+		if len(dnsResult.Errors) > 0 {
+			status = "WARN"
+		}
+		progress.finish(dnsStage, status, fmt.Sprintf("%d IPs · %d NS · %d MX · %d TXT",
+			len(dnsResult.Host.IPs), len(dnsResult.Host.NS), len(dnsResult.Host.MX), len(dnsResult.Host.TXT)))
 	}()
 
 	if cfg.subdomains && isApexCandidate(target.Hostname()) {
+		progress.start(subdomainStage)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			subdomains, subErr = enumerate.New(nil, nil, enumerate.Options{}).Find(ctx, target.Hostname())
+			status := "OK"
+			if subErr != nil || len(subdomains.Unknown)+len(subdomains.Unchecked) > 0 {
+				status = "WARN"
+			}
+			progress.finish(subdomainStage, status, fmt.Sprintf("%d discovered · %d resolved · %d unchecked",
+				subdomains.Discovered, len(subdomains.Hosts), len(subdomains.Unchecked)))
 		}()
 	}
 
 	res, err := eng.Scan(ctx, target)
+	if err != nil {
+		progress.finish(httpStage, "FAIL", "target could not be fetched")
+	} else {
+		status := "OK"
+		if res.Failed+res.Skipped > 0 || res.Page.Response.RedirectBlocked {
+			status = "WARN"
+		}
+		progress.finish(httpStage, status, fmt.Sprintf("%d fetched · %d failed · %d skipped · %d findings",
+			res.Fetched, res.Failed, res.Skipped, res.Findings.Len()))
+	}
 	wg.Wait()
 	if err != nil {
 		res = &engine.Result{Target: target, Graph: asset.NewGraph(), Findings: finding.NewSet(), Failed: 1, Errors: []string{err.Error()}}

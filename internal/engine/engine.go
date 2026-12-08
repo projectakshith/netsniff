@@ -27,6 +27,9 @@ import (
 
 // Options configures a Scan.
 type Options struct {
+	// BatchProgress optionally observes completed follow-up requests. It is
+	// called serially and must return promptly.
+	BatchProgress func(completed, total int)
 	// Concurrency caps simultaneous in-flight requests. Values below 1 are
 	// treated as 1.
 	Concurrency int
@@ -243,6 +246,10 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 		return
 	}
 
+	if e.opts.BatchProgress != nil {
+		e.opts.BatchProgress(0, len(tasks))
+	}
+
 	workers := e.opts.Concurrency
 	if workers > len(tasks) {
 		workers = len(tasks)
@@ -273,6 +280,9 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 				mu.Lock()
 				if err != nil {
 					failed++
+					if e.opts.BatchProgress != nil {
+						e.opts.BatchProgress(fetched+failed, len(tasks))
+					}
 					if len(errs) < maxRecordedErrors {
 						errs = append(errs, fmt.Sprintf("%s: %v", ep, err))
 					}
@@ -280,6 +290,9 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 					continue
 				}
 				fetched++
+				if e.opts.BatchProgress != nil {
+					e.opts.BatchProgress(fetched+failed, len(tasks))
+				}
 				mu.Unlock()
 
 				// Collect outside the lock: detectors do real work and must
