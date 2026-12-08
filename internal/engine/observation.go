@@ -31,9 +31,10 @@ type Observation struct {
 func observe(ep asset.Endpoint, response *asset.Response) Observation {
 	digest := sha256.Sum256(response.Body)
 	size := len(response.Body)
+	fetchedAt := response.Fetched
 	return Observation{
 		RequestedURL: ep.String(), URL: response.Endpoint.String(), Outcome: "fetched",
-		Status: response.Status, FetchedAt: &response.Fetched, ElapsedMS: response.Duration.Milliseconds(),
+		Status: response.Status, FetchedAt: &fetchedAt, ElapsedMS: response.Duration.Milliseconds(),
 		ContentType: response.Header("Content-Type"), BodyBytes: &size, BodySHA256: hex.EncodeToString(digest[:]),
 		Truncated: response.Truncated, Redirects: response.Chain,
 		RedirectBlocked: response.RedirectBlocked, TLS: response.TLS,

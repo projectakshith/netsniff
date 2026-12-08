@@ -57,6 +57,7 @@ type config struct {
 	json        bool
 	quiet       bool
 	interactive bool
+	save        bool
 	colour      bool
 	evidence    bool
 	assets      bool
@@ -114,6 +115,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "netsniff: %v\n", err)
 	}
 
+	var saveErr error
+	if cfg.save {
+		var path string
+		path, saveErr = report.Save(res)
+		if saveErr != nil {
+			fmt.Fprintf(stderr, "netsniff: save report: %v\n", saveErr)
+		} else if !cfg.quiet && !cfg.json {
+			fmt.Fprintf(stderr, "  saved  %s\n", path)
+		}
+	}
+
 	// Render partial results even when the initial HTTP fetch failed.
 	if cfg.json {
 		if err := report.JSON(stdout, res); err != nil {
@@ -141,7 +153,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if err != nil {
+	if err != nil || saveErr != nil {
 		return exitFailed
 	}
 	return exitCode(res)
@@ -154,6 +166,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs := flag.NewFlagSet("netsniff", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
+	fs.BoolVar(&cfg.save, "save", true, "save the json report locally")
 	fs.BoolVar(&cfg.interactive, "interactive", true, "browse report sections when using a terminal")
 	fs.BoolVar(&cfg.quiet, "quiet", false, "suppress scan progress")
 	fs.BoolVar(&cfg.json, "json", false, "emit the full machine-readable JSON report")
