@@ -12,6 +12,8 @@ package enumerate
 
 import (
 	"context"
+	"errors"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +36,8 @@ type Options struct {
 	// MaxCandidates caps how many names are verified, protecting against a
 	// CT log returning tens of thousands of names for a large domain.
 	MaxCandidates int
+	Discovered    int
+	Unknown       []string
 }
 
 // UnlimitedCandidates disables the cap when set explicitly.
@@ -46,7 +50,7 @@ func (o Options) withDefaults() Options {
 	if o.Concurrency < 1 {
 		o.Concurrency = DefaultConcurrency
 	}
-	if o.MaxCandidates == 0 {
+	if o.MaxCandidates < 1 && o.MaxCandidates != UnlimitedCandidates {
 		o.MaxCandidates = DefaultMaxCandidates
 	}
 	return o
@@ -84,8 +88,10 @@ type Result struct {
 	// Kept because a stale name is still useful intelligence: it may be
 	// claimable, which is a real takeover risk.
 	Unresolved []string
-	// Candidates is how many names were checked.
-	Candidates int
+	// Discovered counts unique candidate names, including unchecked names.
+	Discovered int
+	Unknown    []string
+	Unchecked  []string
 }
 
 // Find enumerates subdomains of apex.
@@ -106,24 +112,37 @@ func (f *Finder) Find(ctx context.Context, apex string) (*Result, error) {
 	}
 
 	candidates := buildCandidates(apex, names, f.opts.Words)
-	if f.opts.MaxCandidates != UnlimitedCandidates && len(candidates) > f.opts.MaxCandidates {
-		candidates = candidates[:f.opts.MaxCandidates]
+	res.Discovered = len(candidates)
+	batch := candidates
+	if f.opts.MaxCandidates != UnlimitedCandidates && len(batch) > f.opts.MaxCandidates {
+		batch = batch[:f.opts.MaxCandidates]
 	}
-	res.Candidates = len(candidates)
-
-	hosts, unresolved := f.verify(ctx, candidates)
-	res.Hosts = hosts
-	res.Unresolved = unresolved
-	return res, err
+	res.Hosts, res.Unresolved, res.Unknown = f.verify(ctx, batch)
+	checked := make(map[string]bool, len(batch))
+	for _, host := range res.Hosts {
+		checked[host.Name] = true
+	}
+	for _, name := range res.Unresolved {
+		checked[name] = true
+	}
+	for _, name := range res.Unknown {
+		checked[name] = true
+	}
+	for _, name := range candidates {
+		if !checked[name] {
+			res.Unchecked = append(res.Unchecked, name)
+		}
+	}
+	return res, errors.Join(err, ctx.Err())
 }
 
 // verify resolves every candidate concurrently.
 //
 // Worker count caps in-flight DNS queries; an unbounded fan-out over a large
 // CT result would swamp the resolver and get the scan rate-limited.
-func (f *Finder) verify(ctx context.Context, names []string) (hosts []asset.Host, unresolved []string) {
+func (f *Finder) verify(ctx context.Context, names []string) (hosts []asset.Host, unresolved, unknown []string) {
 	if len(names) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	workers := f.opts.Concurrency
@@ -133,7 +152,7 @@ func (f *Finder) verify(ctx context.Context, names []string) (hosts []asset.Host
 
 	type outcome struct {
 		host asset.Host
-		ok   bool
+		err  error
 	}
 
 	work := make(chan string)
@@ -148,8 +167,8 @@ func (f *Finder) verify(ctx context.Context, names []string) (hosts []asset.Host
 				if ctx.Err() != nil {
 					continue
 				}
-				addrs, ok := f.resolver.Has(ctx, name)
-				results <- outcome{host: asset.Host{Name: name, IPs: addrs}, ok: ok}
+				addrs, err := f.resolver.Addresses(ctx, name)
+				results <- outcome{host: asset.Host{Name: name, IPs: addrs}, err: err}
 			}
 		}()
 	}
@@ -172,16 +191,21 @@ func (f *Finder) verify(ctx context.Context, names []string) (hosts []asset.Host
 	}()
 
 	for r := range results {
-		if r.ok {
+		var dnsErr *net.DNSError
+		switch {
+		case r.host.Resolved():
 			hosts = append(hosts, r.host)
-		} else {
+		case r.err == nil || (errors.As(r.err, &dnsErr) && dnsErr.IsNotFound):
 			unresolved = append(unresolved, r.host.Name)
+		default:
+			unknown = append(unknown, r.host.Name)
 		}
 	}
 
 	sort.Slice(hosts, func(i, j int) bool { return hosts[i].Name < hosts[j].Name })
 	sort.Strings(unresolved)
-	return hosts, unresolved
+	sort.Strings(unknown)
+	return hosts, unresolved, unknown
 }
 
 // buildCandidates merges discovered names with the brute-force wordlist.

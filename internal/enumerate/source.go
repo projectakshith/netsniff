@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -62,8 +63,15 @@ func (c CertificateTransparency) Names(ctx context.Context, apex string) ([]stri
 
 	// %25 is an escaped literal percent, so crt.sh treats it as its SQL-ish
 	// wildcard and matches every certificate under the apex.
-	reqURL := fmt.Sprintf("%s?q=%%25.%s&output=json", strings.TrimSuffix(endpoint, "/"), apex)
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, reqURL, nil)
+	reqURL, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("enumerate: parse CT endpoint: %w", err)
+	}
+	query := reqURL.Query()
+	query.Set("q", "%."+apex)
+	query.Set("output", "json")
+	reqURL.RawQuery = query.Encode()
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet, reqURL.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("enumerate: build CT request: %w", err)
 	}
@@ -82,9 +90,13 @@ func (c CertificateTransparency) Names(ctx context.Context, apex string) ([]stri
 		return nil, fmt.Errorf("enumerate: CT returned HTTP %d for %s", resp.StatusCode, apex)
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCTBody))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCTBody+1))
 	if err != nil {
 		return nil, fmt.Errorf("enumerate: read CT response: %w", err)
+	}
+
+	if len(body) > maxCTBody {
+		return nil, fmt.Errorf("enumerate: CT response exceeded %d bytes", maxCTBody)
 	}
 
 	// crt.sh returns JSON null for a domain with no logged certificates.

@@ -76,11 +76,12 @@ func (r *Resolver) Resolve(ctx context.Context, hostname string) (asset.Host, er
 	// Each field is written by exactly one goroutine, so no lock is needed.
 	// Different goroutines never touch the same field.
 	var wg sync.WaitGroup
+	var addressErr error
 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		host.IPs = r.lookupIPs(ctx, hostname)
+		host.IPs, addressErr = r.Addresses(ctx, hostname)
 	}()
 
 	wg.Add(1)
@@ -109,25 +110,29 @@ func (r *Resolver) Resolve(ctx context.Context, hostname string) (asset.Host, er
 
 	wg.Wait()
 
+	if addressErr != nil {
+		return host, fmt.Errorf("resolve %q: %w", hostname, addressErr)
+	}
 	if !host.Resolved() {
 		return host, fmt.Errorf("resolve: %q has no A/AAAA records", hostname)
 	}
 	return host, nil
 }
 
-// lookupIPs returns sorted, de-duplicated addresses.
-func (r *Resolver) lookupIPs(ctx context.Context, hostname string) []netip.Addr {
+// Addresses returns sorted, deduplicated addresses and preserves lookup errors.
+func (r *Resolver) Addresses(ctx context.Context, hostname string) ([]netip.Addr, error) {
 	cctx, cancel := r.withTimeout(ctx)
 	defer cancel()
 
 	addrs, err := r.resolver().LookupNetIP(cctx, "ip", hostname)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 
 	seen := make(map[netip.Addr]struct{}, len(addrs))
 	out := make([]netip.Addr, 0, len(addrs))
 	for _, a := range addrs {
+		a = a.Unmap()
 		if a.IsValid() {
 			if _, dup := seen[a]; dup {
 				continue
@@ -145,7 +150,7 @@ func (r *Resolver) lookupIPs(ctx context.Context, hostname string) []netip.Addr 
 		}
 		return out[i].Less(out[j])
 	})
-	return out
+	return out, nil
 }
 
 // lookupCNAME returns the canonical name when it differs from the query.
@@ -244,33 +249,4 @@ func dedupeStrings(in []string) []string {
 		}
 	}
 	return out
-}
-
-// Has checks whether a subdomain resolves. Used by enumeration, where a
-// non-resolving name is the expected case and must not be an error.
-func (r *Resolver) Has(ctx context.Context, hostname string) ([]netip.Addr, bool) {
-	cctx, cancel := r.withTimeout(ctx)
-	defer cancel()
-
-	addrs, err := r.resolver().LookupNetIP(cctx, "ip", hostname)
-	if err != nil || len(addrs) == 0 {
-		return nil, false
-	}
-
-	out := make([]netip.Addr, 0, len(addrs))
-	for _, a := range addrs {
-		if a.IsValid() {
-			out = append(out, a)
-		}
-	}
-	if len(out) == 0 {
-		return nil, false
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Is4() != out[j].Is4() {
-			return out[i].Is4()
-		}
-		return out[i].Less(out[j])
-	})
-	return out, true
 }
