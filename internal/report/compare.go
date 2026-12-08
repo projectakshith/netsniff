@@ -79,9 +79,9 @@ func CompareFiles(w io.Writer, beforePath, afterPath string) error {
 
 func compare(w io.Writer, before, after baseline) error {
 	var output []string
-	output = append(output, fmt.Sprintf("Changes for %q", after.Target))
+	output = append(output, fmt.Sprintf("changes for %q", after.Target))
 	if limitedCoverage(before) || limitedCoverage(after) {
-		output = append(output, "Coverage was limited in at least one report. Missing observations may still exist.")
+		output = append(output, "coverage was limited in at least one report. missing observations may still exist.")
 	}
 	start := len(output)
 	for _, group := range []struct {
@@ -110,19 +110,19 @@ func compare(w io.Writer, before, after baseline) error {
 	}
 	for _, host := range after.Hosts {
 		if previous, exists := oldHosts[host.Name]; exists && !reflect.DeepEqual(previous, host) {
-			output = append(output, fmt.Sprintf("~ DNS changed for %q (IPs %s → %s)", host.Name, joinAddrs(previous), joinAddrs(host)))
+			output = append(output, fmt.Sprintf("~ dns changed for %q (ips %s → %s)", host.Name, joinAddrs(previous), joinAddrs(host)))
 		}
 	}
 	if before.Page != nil && after.Page != nil {
 		if before.Page.Status != after.Page.Status {
-			output = append(output, fmt.Sprintf("~ HTTP status %d → %d", before.Page.Status, after.Page.Status))
+			output = append(output, fmt.Sprintf("~ http status %d → %d", before.Page.Status, after.Page.Status))
 		}
 		if !reflect.DeepEqual(before.Page.TLS, after.Page.TLS) {
-			output = append(output, "~ TLS details changed")
+			output = append(output, "~ tls details changed")
 		}
 	}
 	if len(output) == start {
-		output = append(output, "No changes in compared observations.")
+		output = append(output, "no changes in compared observations.")
 	}
 	for _, line := range output {
 		if _, err := fmt.Fprintln(w, line); err != nil {

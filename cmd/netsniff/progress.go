@@ -18,7 +18,7 @@ const (
 	stageCount
 )
 
-var stageNames = [stageCount]string{"HTTP & TLS", "DNS", "Subdomains"}
+var stageNames = [stageCount]string{"http & tls", "dns", "subdomains"}
 
 type scanProgress struct {
 	mu       sync.Mutex
@@ -44,15 +44,11 @@ func isTerminal(w io.Writer) bool {
 
 func newScanProgress(out io.Writer, target string, terminal bool) *scanProgress {
 	p := &scanProgress{out: out, terminal: terminal, colour: terminal && os.Getenv("NO_COLOR") == "", started: time.Now()}
-	const tagline = "Every response tells a story."
-	const width = len(tagline)
-	border := strings.Repeat("─", width+4)
-	title := fmt.Sprintf("%-*s", width, "NETSNIFF")
+	title := "netsniff"
 	if p.colour {
 		title = "\x1b[1;36m" + title + "\x1b[0m"
 	}
-	fmt.Fprintf(out, "\n  ╭%s╮\n  │  %s  │\n  │  %s  │\n  ╰%s╯\n  Target  %s\n\n",
-		border, title, tagline, border, target)
+	fmt.Fprintf(out, "\n  ╭────────────╮\n  │  %s  │\n  ╰────────────╯\n  target  %s\n\n", title, target)
 	if terminal {
 		p.stop = make(chan struct{})
 		p.done = make(chan struct{})
@@ -105,7 +101,7 @@ func (p *scanProgress) start(stage scanStage) {
 	defer p.mu.Unlock()
 	p.active[stage] = time.Now()
 	if !p.terminal {
-		fmt.Fprintf(p.out, "  RUN   %s\n", stageNames[stage])
+		fmt.Fprintf(p.out, "  run   %s\n", stageNames[stage])
 	}
 }
 
@@ -129,11 +125,11 @@ func (p *scanProgress) finish(stage scanStage, status, detail string) {
 	label := fmt.Sprintf("%-5s", status)
 	if p.colour {
 		switch status {
-		case "OK":
+		case "ok":
 			label = "\x1b[32m" + label + "\x1b[0m"
-		case "WARN":
+		case "warn":
 			label = "\x1b[33m" + label + "\x1b[0m"
-		case "FAIL":
+		case "fail":
 			label = "\x1b[31m" + label + "\x1b[0m"
 		}
 	}

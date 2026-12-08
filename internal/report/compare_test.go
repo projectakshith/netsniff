@@ -27,7 +27,7 @@ func TestCompareFilesShowsChangesAndQualifiesPartialCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := out.String()
-	for _, want := range []string{"Coverage was limited", "+ endpoint", "finding no longer observed", "192.0.2.1 → 192.0.2.2"} {
+	for _, want := range []string{"coverage was limited", "+ endpoint", "finding no longer observed", "192.0.2.1 → 192.0.2.2"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)
 		}

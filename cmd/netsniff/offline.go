@@ -29,7 +29,7 @@ func runCompare(args []string, stdout, stderr io.Writer) int {
 func runHAR(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("har", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	details := flags.Bool("details", false, "include original HAR session fields, which may contain credentials")
+	details := flags.Bool("details", false, "include original har session fields, which may contain credentials")
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "usage: netsniff har [-details] <capture.har|directory>")
 		flags.PrintDefaults()

@@ -18,7 +18,7 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 		return err
 	}
 	for {
-		if _, err := fmt.Fprint(r.w, "\n[1] Findings  [2] Hosts & DNS  [3] Endpoints\n[4] HTTP & TLS  [5] Coverage  [0] Overview  [q] Quit\nOpen section › "); err != nil {
+		if _, err := fmt.Fprint(r.w, "\n[1] findings  [2] hosts & dns  [3] endpoints\n[4] http & tls  [5] coverage  [0] overview  [q] quit\nopen section › "); err != nil {
 			return err
 		}
 		if !reader.Scan() {
@@ -36,7 +36,7 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 				return err
 			}
 		default:
-			if _, err := fmt.Fprintln(r.w, "Choose a section from 0 to 5, or q."); err != nil {
+			if _, err := fmt.Fprintln(r.w, "choose a section from 0 to 5, or q."); err != nil {
 				return err
 			}
 		}
@@ -44,13 +44,13 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 }
 
 func (r *Writer) overview(res *engine.Result) error {
-	status := "HTTP unavailable"
+	status := "http unavailable"
 	if res.Page != nil && res.Page.Response != nil {
-		status = fmt.Sprintf("HTTP %d", res.Page.Response.Status)
+		status = fmt.Sprintf("http %d", res.Page.Response.Status)
 	}
 	_, err := fmt.Fprintf(r.w,
 		"\n%s  %s\n%s\n\n  %d findings  ·  %d hosts  ·  %d endpoints\n  %d fetched   ·  %d failed ·  %d skipped ·  %d scan errors\n",
-		r.colour(ansiBold, "Scan overview"), status, res.Target.String(),
+		r.colour(ansiBold, "scan overview"), status, res.Target.String(),
 		res.Findings.Len(), res.Graph.HostCount(), res.Graph.EndpointCount(),
 		res.Fetched, res.Failed, res.Skipped, len(res.Errors))
 	return err
@@ -63,29 +63,29 @@ func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice s
 	title := ""
 	switch choice {
 	case "1":
-		title = "Findings"
+		title = "findings"
 		section.opt.ShowEvidence = true
 		section.findings(res)
 	case "2":
-		title = "Hosts & DNS"
+		title = "hosts & dns"
 		section.hosts(res)
 	case "3":
-		title = "Endpoints"
+		title = "endpoints"
 		section.endpoints(res)
 	case "4":
-		title = "HTTP & TLS"
+		title = "http & tls"
 		section.target(res)
 		if res.Page != nil && res.Page.Response != nil {
 			for _, hop := range res.Page.Response.Chain {
 				fmt.Fprintln(&body, "redirect", hop)
 			}
-			fmt.Fprintln(&body, "effective URL", res.Page.Endpoint.String())
+			fmt.Fprintln(&body, "effective url", res.Page.Endpoint.String())
 			if tls := res.Page.Response.TLS; tls != nil {
 				fmt.Fprintf(&body, "certificate %s\nvalid until %s\n", tls.Subject, tls.NotAfter.Format("2006-01-02"))
 			}
 		}
 	case "5":
-		title = "Coverage"
+		title = "coverage"
 		section.discovery(res)
 		section.summary(res)
 		for _, stage := range []string{"http", "dns", "subdomains"} {
@@ -104,7 +104,7 @@ func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice s
 			return err
 		}
 		if end < len(lines) {
-			if _, err := fmt.Fprint(r.w, "\n[Enter] More  [b] Back › "); err != nil {
+			if _, err := fmt.Fprint(r.w, "\n[enter] more  [b] back › "); err != nil {
 				return err
 			}
 			if !reader.Scan() {
@@ -126,7 +126,7 @@ func (r *Writer) hosts(res *engine.Result) {
 	for _, host := range res.Graph.Hosts() {
 		addrs := joinAddrs(host)
 		if addrs == "" {
-			addrs = "No addresses recorded"
+			addrs = "no addresses recorded"
 		}
 		groups[addrs] = append(groups[addrs], host.Name)
 	}
@@ -145,7 +145,7 @@ func (r *Writer) hosts(res *engine.Result) {
 		for _, group := range []struct {
 			label string
 			names []string
-		}{{"No DNS addresses", sub.Unresolved}, {"DNS lookup failed", sub.Unknown}, {"DNS unchecked", sub.Unchecked}} {
+		}{{"no dns addresses", sub.Unresolved}, {"dns lookup failed", sub.Unknown}, {"dns unchecked", sub.Unchecked}} {
 			if len(group.names) == 0 {
 				continue
 			}
@@ -156,22 +156,22 @@ func (r *Writer) hosts(res *engine.Result) {
 		}
 	}
 	if res.Host.CNAME != "" {
-		fmt.Fprintln(r.w, "\n  CNAME", res.Host.CNAME)
+		fmt.Fprintln(r.w, "\n  cname", res.Host.CNAME)
 	}
 	for _, name := range res.Host.NS {
-		fmt.Fprintln(r.w, "  NS", name)
+		fmt.Fprintln(r.w, "  ns", name)
 	}
 	for _, mx := range res.Host.MX {
-		fmt.Fprintln(r.w, "  MX", mx.Pref, mx.Host)
+		fmt.Fprintln(r.w, "  mx", mx.Pref, mx.Host)
 	}
 	for _, txt := range res.Host.TXT {
-		fmt.Fprintf(r.w, "  TXT %q\n", txt)
+		fmt.Fprintf(r.w, "  txt %q\n", txt)
 	}
 }
 
 func (r *Writer) endpoints(res *engine.Result) {
 	if res.Graph == nil || res.Graph.EndpointCount() == 0 {
-		fmt.Fprintln(r.w, "No endpoints recorded.")
+		fmt.Fprintln(r.w, "no endpoints recorded.")
 		return
 	}
 	for _, endpoint := range res.Graph.Endpoints() {

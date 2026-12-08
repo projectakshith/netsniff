@@ -104,7 +104,7 @@ func (r *Writer) header(res *engine.Result) {
 func (r *Writer) target(res *engine.Result) {
 	status := "unreachable"
 	if res.Page != nil && res.Page.Response != nil {
-		status = fmt.Sprintf("HTTP %d", res.Page.Response.Status)
+		status = fmt.Sprintf("http %d", res.Page.Response.Status)
 	}
 
 	fmt.Fprintf(r.w, "target  %s\n", res.Target.String())
@@ -126,14 +126,14 @@ func (r *Writer) target(res *engine.Result) {
 	}
 	if res.Page != nil && res.Page.Response != nil && res.Page.Response.TLS != nil {
 		t := res.Page.Response.TLS
-		fmt.Fprintf(r.w, "tls     %s (%s)\n", t.VersionName(), t.Issuer)
+		fmt.Fprintf(r.w, "tls     %s (%s)\n", strings.ToLower(t.VersionName()), t.Issuer)
 	}
 	fmt.Fprintln(r.w)
 }
 
 func (r *Writer) findings(res *engine.Result) {
 	if res.Findings == nil || res.Findings.Len() == 0 {
-		fmt.Fprintf(r.w, "%s\n\n", r.colour(ansiDim, "No findings."))
+		fmt.Fprintf(r.w, "%s\n\n", r.colour(ansiDim, "no findings."))
 		return
 	}
 
@@ -157,7 +157,7 @@ func (r *Writer) findings(res *engine.Result) {
 }
 
 func (r *Writer) finding(f finding.Finding, n int) {
-	sev := strings.ToUpper(f.Severity.String())
+	sev := f.Severity.String()
 	badge := r.colour(severityColour(f.Severity), fmt.Sprintf("[%-8s]", sev))
 
 	fmt.Fprintf(r.w, "%s %s\n", badge, r.colour(ansiBold, f.Title))
@@ -190,16 +190,16 @@ func (r *Writer) assets(res *engine.Result) {
 	eps := res.Graph.Endpoints()
 	hosts := res.Graph.Hosts()
 
-	fmt.Fprintf(r.w, "%s\n", r.colour(ansiBold, "Assets"))
+	fmt.Fprintf(r.w, "%s\n", r.colour(ansiBold, "assets"))
 	fmt.Fprintf(r.w, "%s\n", strings.Repeat("─", 60))
 	fmt.Fprintf(r.w, "hosts     %d\n", len(hosts))
 	fmt.Fprintf(r.w, "endpoints %d\n", len(eps))
 	r.discovery(res)
 
 	if r.opt.ShowAssets {
-		fmt.Fprintln(r.w, "\nHosts & DNS")
+		fmt.Fprintln(r.w, "\nhosts & dns")
 		r.hosts(res)
-		fmt.Fprintln(r.w, "\nEndpoints")
+		fmt.Fprintln(r.w, "\nendpoints")
 		r.endpoints(res)
 	} else if len(eps) > 0 {
 		fmt.Fprintf(r.w, "\n%s\n", r.colour(ansiDim, "  (use --assets to list every endpoint)"))
@@ -246,7 +246,7 @@ func (r *Writer) summary(res *engine.Result) {
 		res.Fetched, res.Failed, res.Skipped, res.Findings.Len())
 
 	if len(res.Errors) > 0 {
-		fmt.Fprintf(r.w, "\n%s\n", r.colour(ansiYellow, "Failures"))
+		fmt.Fprintf(r.w, "\n%s\n", r.colour(ansiYellow, "failures"))
 		for _, e := range res.Errors {
 			fmt.Fprintf(r.w, "  %s\n", e)
 		}
@@ -378,7 +378,7 @@ func renderEvidence(e finding.Evidence) string {
 		}
 		return ev.Match
 	case finding.StatusEvidence:
-		return fmt.Sprintf("HTTP %d", ev.Status)
+		return fmt.Sprintf("http %d", ev.Status)
 	case finding.TechEvidence:
 		return ev.Name + " (" + ev.Signal + ")"
 	default:

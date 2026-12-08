@@ -157,13 +157,13 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs.BoolVar(&cfg.interactive, "interactive", true, "browse report sections when using a terminal")
 	fs.BoolVar(&cfg.quiet, "quiet", false, "suppress scan progress")
 	fs.BoolVar(&cfg.json, "json", false, "emit the full machine-readable JSON report")
-	fs.BoolVar(&cfg.colour, "colour", false, "force ANSI colour (also: -color)")
+	fs.BoolVar(&cfg.colour, "colour", false, "force ansi colour (also: -color)")
 	fs.BoolVar(&cfg.colour, "color", false, "alias for -colour")
 	fs.BoolVar(&cfg.evidence, "evidence", false, "show the evidence behind each finding")
 	fs.BoolVar(&cfg.assets, "assets", false, "list every discovered endpoint")
 	fs.BoolVar(&cfg.probes, "probes", false, "probe well-known sensitive paths (louder on the target)")
-	fs.BoolVar(&cfg.subdomains, "subdomains", true, "discover subdomains via certificate logs and verify their DNS")
-	fs.BoolVar(&cfg.insecure, "insecure", false, "skip TLS verification but still report the failure")
+	fs.BoolVar(&cfg.subdomains, "subdomains", true, "discover subdomains via certificate logs and verify their dns")
+	fs.BoolVar(&cfg.insecure, "insecure", false, "skip tls verification but still report the failure")
 	fs.DurationVar(&cfg.timeout, "timeout", 60*time.Second, "overall scan deadline")
 	fs.IntVar(&cfg.concurrency, "concurrency", 8, "maximum simultaneous requests")
 	fs.IntVar(&cfg.maxPages, "max-pages", 50, "maximum discovered endpoints to fetch")
@@ -171,7 +171,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 
 	minSev := fs.String("min-severity", "info", "filter text findings below this severity: info, low, medium, high, critical")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "netsniff %s - reconnaissance for a single URL\n\n", version)
+		fmt.Fprintf(stderr, "netsniff %s - reconnaissance for a single url\n\n", version)
 		fmt.Fprintf(stderr, "usage:\n  netsniff [flags] <url>\n  netsniff compare <before.json> <after.json>\n  netsniff har [-details] <capture.har|directory>\n\n")
 		fmt.Fprintf(stderr, "examples:\n")
 		fmt.Fprintf(stderr, "  netsniff https://example.com\n")
@@ -196,7 +196,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 		return cfg, errors.New("no target URL given")
 	}
 	if fs.NArg() > 1 {
-		return cfg, fmt.Errorf("expected one URL, got %d", fs.NArg())
+		return cfg, fmt.Errorf("expected one url, got %d", fs.NArg())
 	}
 	cfg.target = fs.Arg(0)
 
@@ -222,10 +222,10 @@ func parseTarget(raw string) (asset.Endpoint, error) {
 
 	u, err := url.Parse(raw)
 	if err != nil {
-		return asset.Endpoint{}, fmt.Errorf("parse URL %q: %w", raw, err)
+		return asset.Endpoint{}, fmt.Errorf("parse url %q: %w", raw, err)
 	}
 	if u.Host == "" {
-		return asset.Endpoint{}, fmt.Errorf("URL %q has no host", raw)
+		return asset.Endpoint{}, fmt.Errorf("url %q has no host", raw)
 	}
 
 	return fetch.EndpointFromURL(u)
@@ -272,11 +272,11 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 		started := time.Now()
 		dnsResult = resolveHost(ctx, eng, target)
 		dnsElapsed = time.Since(started)
-		status := "OK"
+		status := "ok"
 		if len(dnsResult.Errors) > 0 {
-			status = "WARN"
+			status = "warn"
 		}
-		progress.finish(dnsStage, status, fmt.Sprintf("%d IPs · %d NS · %d MX · %d TXT",
+		progress.finish(dnsStage, status, fmt.Sprintf("%d ips · %d ns · %d mx · %d txt",
 			len(dnsResult.Host.IPs), len(dnsResult.Host.NS), len(dnsResult.Host.MX), len(dnsResult.Host.TXT)))
 	}()
 
@@ -288,9 +288,9 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 			started := time.Now()
 			subdomains, subErr = enumerate.New(nil, nil, enumerate.Options{}).Find(ctx, target.Hostname())
 			ctElapsed = time.Since(started)
-			status := "OK"
+			status := "ok"
 			if subErr != nil || subdomains.CoverageNote != "" || len(subdomains.Unknown)+len(subdomains.Unchecked) > 0 {
-				status = "WARN"
+				status = "warn"
 			}
 			progress.finish(subdomainStage, status, fmt.Sprintf("%d discovered · %d resolved · %d unchecked",
 				subdomains.Discovered, len(subdomains.Hosts), len(subdomains.Unchecked)))
@@ -301,11 +301,11 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 	res, err := eng.Scan(ctx, target)
 	httpElapsed := time.Since(httpStarted)
 	if err != nil {
-		progress.finish(httpStage, "FAIL", "target could not be fetched")
+		progress.finish(httpStage, "fail", "target could not be fetched")
 	} else {
-		status := "OK"
+		status := "ok"
 		if res.Failed+res.Skipped > 0 || res.Page.Response.RedirectBlocked {
-			status = "WARN"
+			status = "warn"
 		}
 		progress.finish(httpStage, status, fmt.Sprintf("%d fetched · %d failed · %d skipped · %d findings",
 			res.Fetched, res.Failed, res.Skipped, res.Findings.Len()))
