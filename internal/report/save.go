@@ -10,11 +10,19 @@ import (
 
 // Save writes a private JSON report to the user's netsniff scan directory.
 func Save(res *engine.Result) (string, error) {
+	dir, err := scanDir()
+	if err != nil {
+		return "", err
+	}
+	return save(dir, res)
+}
+
+func scanDir() (string, error) {
 	root, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return save(filepath.Join(root, "netsniff", "scans"), res)
+	return filepath.Join(root, "netsniff", "scans"), nil
 }
 
 func save(dir string, res *engine.Result) (string, error) {

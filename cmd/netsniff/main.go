@@ -58,6 +58,7 @@ type config struct {
 	quiet       bool
 	interactive bool
 	save        bool
+	saveRaw     bool
 	colour      bool
 	evidence    bool
 	assets      bool
@@ -104,18 +105,35 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	var archive *report.RawArchive
+	if cfg.saveRaw {
+		archive, err = report.NewRawArchive()
+		if err != nil {
+			fmt.Fprintf(stderr, "netsniff: create raw archive: %v\n", err)
+			return exitFailed
+		}
+	}
 	var progress *scanProgress
 	if !cfg.json && !cfg.quiet {
 		progress = newScanProgress(stderr, target.Hostname(), isTerminal(stderr))
 	}
 
-	res, err := scan(ctx, cfg, target, progress)
+	res, err := scan(ctx, cfg, target, progress, archive)
 	progress.close()
 	if err != nil {
 		fmt.Fprintf(stderr, "netsniff: %v\n", err)
 	}
 
 	var saveErr error
+	captureFailures := 0
+	for _, observation := range res.Observations {
+		if observation.CaptureError != "" {
+			captureFailures++
+		}
+	}
+	if captureFailures > 0 {
+		fmt.Fprintf(stderr, "netsniff: could not archive %d responses; see capture_error in the report\n", captureFailures)
+	}
 	if cfg.save {
 		var path string
 		path, saveErr = report.Save(res)
@@ -153,7 +171,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
-	if err != nil || saveErr != nil {
+	if err != nil || saveErr != nil || captureFailures > 0 {
 		return exitFailed
 	}
 	return exitCode(res)
@@ -166,6 +184,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs := flag.NewFlagSet("netsniff", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
+	fs.BoolVar(&cfg.saveRaw, "save-raw", false, "archive response headers and bodies in local files")
 	fs.BoolVar(&cfg.save, "save", true, "save the json report locally")
 	fs.BoolVar(&cfg.interactive, "interactive", true, "browse report sections when using a terminal")
 	fs.BoolVar(&cfg.quiet, "quiet", false, "suppress scan progress")
@@ -196,6 +215,10 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
+	}
+
+	if cfg.saveRaw && !cfg.save {
+		return cfg, errors.New("-save-raw requires -save")
 	}
 
 	sev, err := finding.ParseSeverity(*minSev)
@@ -250,7 +273,7 @@ func parseTarget(raw string) (asset.Endpoint, error) {
 // concurrently with it. That is the whole speed argument for the design: one
 // round trip to the target pays for many detectors, and the slow external
 // lookups overlap instead of queueing behind it.
-func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scanProgress) (*engine.Result, error) {
+func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scanProgress, archive *report.RawArchive) (*engine.Result, error) {
 	opts := engine.Options{
 		Concurrency:  cfg.concurrency,
 		MaxEndpoints: cfg.maxPages,
@@ -262,6 +285,9 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 	}
 	if progress != nil {
 		opts.BatchProgress = progress.endpoints
+	}
+	if archive != nil {
+		opts.Capture = archive.Capture
 	}
 	eng := engine.New(opts)
 

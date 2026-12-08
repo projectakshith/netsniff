@@ -13,6 +13,8 @@ import (
 type Observation struct {
 	RequestedURL    string         `json:"requested_url"`
 	URL             string         `json:"url,omitempty"`
+	RawFile         string         `json:"raw_file,omitempty"`
+	CaptureError    string         `json:"capture_error,omitempty"`
 	Outcome         string         `json:"outcome"`
 	Error           string         `json:"error,omitempty"`
 	Reason          string         `json:"reason,omitempty"`
@@ -28,17 +30,25 @@ type Observation struct {
 	TLS             *asset.TLSInfo `json:"tls,omitempty"`
 }
 
-func observe(ep asset.Endpoint, response *asset.Response) Observation {
+func (e *Engine) observe(ep asset.Endpoint, response *asset.Response) Observation {
 	digest := sha256.Sum256(response.Body)
 	size := len(response.Body)
 	fetchedAt := response.Fetched
-	return Observation{
+	out := Observation{
 		RequestedURL: ep.String(), URL: response.Endpoint.String(), Outcome: "fetched",
 		Status: response.Status, FetchedAt: &fetchedAt, ElapsedMS: response.Duration.Milliseconds(),
 		ContentType: response.Header("Content-Type"), BodyBytes: &size, BodySHA256: hex.EncodeToString(digest[:]),
 		Truncated: response.Truncated, Redirects: response.Chain,
 		RedirectBlocked: response.RedirectBlocked, TLS: response.TLS,
 	}
+	if e.opts.Capture != nil {
+		path, err := e.opts.Capture(ep, response)
+		out.RawFile = path
+		if err != nil {
+			out.CaptureError = err.Error()
+		}
+	}
+	return out
 }
 
 // FailedObservation records a fetch that did not yield an HTTP response.

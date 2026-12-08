@@ -27,6 +27,9 @@ import (
 
 // Options configures a Scan.
 type Options struct {
+	// Capture optionally archives each retained response and must be safe
+	// for concurrent calls.
+	Capture func(asset.Endpoint, *asset.Response) (string, error)
 	// BatchProgress optionally observes completed follow-up requests. It is
 	// called serially and must return promptly.
 	BatchProgress func(completed, total int)
@@ -150,7 +153,7 @@ func (e *Engine) Scan(ctx context.Context, target asset.Endpoint) (*Result, erro
 		Graph:        asset.NewGraph(),
 		Findings:     finding.NewSet(),
 		Fetched:      1,
-		Observations: []Observation{observe(target, resp)},
+		Observations: []Observation{e.observe(target, resp)},
 	}
 
 	res.Graph.AddHost(snap.Host)
@@ -313,7 +316,7 @@ func (e *Engine) runBatch(ctx context.Context, tasks []asset.Endpoint, res *Resu
 					e.opts.BatchProgress(fetched+failed, len(tasks))
 				}
 				mu.Unlock()
-				outcomes[index] = observe(ep, resp)
+				outcomes[index] = e.observe(ep, resp)
 
 				// Collect outside the lock: detectors do real work and must
 				// not serialise the whole pool. Merge under the lock because
