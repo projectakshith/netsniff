@@ -6,12 +6,14 @@
 package report
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/projectakshith/netsniff/internal/asset"
 	"github.com/projectakshith/netsniff/internal/engine"
@@ -83,12 +85,15 @@ func (r *Writer) Write(res *engine.Result) error {
 		return fmt.Errorf("report: nil result")
 	}
 
-	r.header(res)
-	r.target(res)
-	r.findings(res)
-	r.assets(res)
-	r.summary(res)
-	return nil
+	buffer := bufio.NewWriter(r.w)
+	output := *r
+	output.w = buffer
+	output.header(res)
+	output.target(res)
+	output.findings(res)
+	output.assets(res)
+	output.summary(res)
+	return buffer.Flush()
 }
 
 func (r *Writer) header(res *engine.Result) {
@@ -107,7 +112,10 @@ func (r *Writer) target(res *engine.Result) {
 
 	if res.Page != nil && res.Page.Response != nil {
 		rt := res.Page.Response.Duration
-		fmt.Fprintf(r.w, "fetched %s in %s\n", res.Page.Response.Fetched.Format("2006-01-02 15:04:05"), rt.Round(0))
+		fmt.Fprintf(r.w, "fetched %s in %s\n", res.Page.Response.Fetched.Format("2006-01-02 15:04:05"), rt.Round(time.Millisecond))
+		if res.Page.Response.RedirectBlocked {
+			fmt.Fprintln(r.w, "note    redirect destination was outside the request scope")
+		}
 		if res.Page.Response.Truncated {
 			fmt.Fprintf(r.w, "%s\n", r.colour(ansiYellow, "note    body was truncated at the size limit"))
 		}
@@ -186,9 +194,27 @@ func (r *Writer) assets(res *engine.Result) {
 	fmt.Fprintf(r.w, "%s\n", strings.Repeat("─", 60))
 	fmt.Fprintf(r.w, "hosts     %d\n", len(hosts))
 	fmt.Fprintf(r.w, "endpoints %d\n", len(eps))
+	if subdomains := res.Subdomains; subdomains != nil {
+		fmt.Fprintf(r.w, "subdomains %d discovered, %d resolved, %d unresolved, %d lookup errors, %d unchecked\n",
+			subdomains.Discovered, subdomains.Resolved, len(subdomains.Unresolved), len(subdomains.Unknown), len(subdomains.Unchecked))
+	}
 
-	if r.opt.ShowAssets && len(eps) > 0 {
+	if r.opt.ShowAssets {
 		fmt.Fprintln(r.w)
+		for _, host := range hosts {
+			fmt.Fprintf(r.w, "  %s  %s\n", host.Name, joinAddrs(host))
+		}
+		if res.Subdomains != nil {
+			for _, name := range res.Subdomains.Unresolved {
+				fmt.Fprintf(r.w, "  %s  no addresses\n", name)
+			}
+			for _, name := range res.Subdomains.Unknown {
+				fmt.Fprintf(r.w, "  %s  DNS lookup failed\n", name)
+			}
+			for _, name := range res.Subdomains.Unchecked {
+				fmt.Fprintf(r.w, "  %s  DNS unchecked\n", name)
+			}
+		}
 		for _, e := range eps {
 			fmt.Fprintf(r.w, "  %s\n", e.String())
 		}
@@ -219,8 +245,8 @@ func (r *Writer) summary(res *engine.Result) {
 	}
 	_ = tw.Flush()
 
-	fmt.Fprintf(r.w, "\nfetched %d  failed %d  findings %d\n",
-		res.Fetched, res.Failed, res.Findings.Len())
+	fmt.Fprintf(r.w, "\nfetched %d  failed %d  skipped %d  findings %d\n",
+		res.Fetched, res.Failed, res.Skipped, res.Findings.Len())
 
 	if len(res.Errors) > 0 {
 		fmt.Fprintf(r.w, "\n%s\n", r.colour(ansiYellow, "Failures"))
@@ -231,14 +257,63 @@ func (r *Writer) summary(res *engine.Result) {
 	fmt.Fprintln(r.w)
 }
 
-// JSON renders the result as indented JSON.
+// responseSummary is the observable HTTP metadata safe to include without
+// serializing raw headers or the response body.
+type responseSummary struct {
+	URL             string         `json:"url"`
+	Status          int            `json:"status"`
+	FetchedAt       time.Time      `json:"fetched_at"`
+	ElapsedMS       int64          `json:"elapsed_ms"`
+	Truncated       bool           `json:"body_truncated"`
+	Redirects       []string       `json:"redirects,omitempty"`
+	RedirectBlocked bool           `json:"redirect_blocked,omitempty"`
+	TLS             *asset.TLSInfo `json:"tls,omitempty"`
+}
+
+type jsonReport struct {
+	SchemaVersion int                        `json:"schema_version"`
+	Target        string                     `json:"target"`
+	Page          *responseSummary           `json:"page,omitempty"`
+	Hosts         []asset.Host               `json:"hosts"`
+	Endpoints     []string                   `json:"endpoints"`
+	Findings      []finding.Finding          `json:"findings"`
+	Subdomains    *engine.SubdomainInventory `json:"subdomains,omitempty"`
+	Fetched       int                        `json:"fetched"`
+	Failed        int                        `json:"failed"`
+	Skipped       int                        `json:"skipped"`
+	Errors        []string                   `json:"errors"`
+}
+
+// JSON renders a versioned report without exposing in-memory snapshots.
 func JSON(w io.Writer, res *engine.Result) error {
 	if res == nil {
 		return fmt.Errorf("report: nil result")
 	}
+	out := jsonReport{
+		SchemaVersion: 1, Target: res.Target.String(), Subdomains: res.Subdomains,
+		Hosts: []asset.Host{}, Endpoints: []string{}, Findings: []finding.Finding{},
+		Fetched: res.Fetched, Failed: res.Failed, Skipped: res.Skipped,
+		Errors: append([]string{}, res.Errors...),
+	}
+	sort.Strings(out.Errors)
+	if res.Graph != nil {
+		out.Hosts = res.Graph.Hosts()
+		out.Endpoints = SortedEndpoints(res.Graph)
+	}
+	if res.Findings != nil {
+		out.Findings = res.Findings.Sorted()
+	}
+	if res.Page != nil && res.Page.Response != nil {
+		response := res.Page.Response
+		out.Page = &responseSummary{
+			URL: res.Page.Endpoint.String(), Status: response.Status, FetchedAt: response.Fetched,
+			ElapsedMS: response.Duration.Milliseconds(), Truncated: response.Truncated,
+			Redirects: response.Chain, RedirectBlocked: response.RedirectBlocked, TLS: response.TLS,
+		}
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(res)
+	return enc.Encode(out)
 }
 
 // joinAddrs renders host IPs as a comma-separated list.
