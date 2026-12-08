@@ -199,8 +199,14 @@ func (r *Writer) assets(res *engine.Result) {
 	if r.opt.ShowAssets {
 		fmt.Fprintln(r.w, "\nhosts & dns")
 		r.hosts(res)
-		fmt.Fprintln(r.w, "\nendpoints")
-		r.endpoints(res)
+		inventory := classifyEndpoints(res)
+		for _, group := range []struct {
+			label string
+			rows  []engine.Observation
+		}{{"api candidates", inventory.api}, {"api docs", inventory.docs}, {"other routes", inventory.routes}, {"static assets", inventory.assets}} {
+			fmt.Fprintf(r.w, "\n%s\n", group.label)
+			r.endpointRows(group.rows)
+		}
 	} else if len(eps) > 0 {
 		fmt.Fprintf(r.w, "\n%s\n", r.colour(ansiDim, "  (use --assets to list every endpoint)"))
 	}
@@ -268,6 +274,7 @@ type responseSummary struct {
 }
 
 type jsonReport struct {
+	StaticAssets   []string                   `json:"static_assets"`
 	APIDocs        []string                   `json:"api_docs"`
 	APICandidates  []string                   `json:"api_candidates"`
 	Observations   []engine.Observation       `json:"http_observations"`
@@ -294,18 +301,22 @@ func JSON(w io.Writer, res *engine.Result) error {
 		StageElapsedMS: res.StageElapsedMS,
 		APICandidates:  []string{},
 		APIDocs:        []string{},
+		StaticAssets:   []string{},
 		Observations:   append([]engine.Observation{}, res.Observations...),
 		SchemaVersion:  1, Target: res.Target.String(), Subdomains: res.Subdomains,
 		Hosts: []asset.Host{}, Endpoints: []string{}, Findings: []finding.Finding{},
 		Fetched: res.Fetched, Failed: res.Failed, Skipped: res.Skipped,
 		Errors: append([]string{}, res.Errors...),
 	}
-	routes, docs := apiInventory(res)
-	for _, entry := range routes {
+	inventory := classifyEndpoints(res)
+	for _, entry := range inventory.api {
 		out.APICandidates = append(out.APICandidates, entry.RequestedURL)
 	}
-	for _, entry := range docs {
+	for _, entry := range inventory.docs {
 		out.APIDocs = append(out.APIDocs, entry.RequestedURL)
+	}
+	for _, entry := range inventory.assets {
+		out.StaticAssets = append(out.StaticAssets, entry.RequestedURL)
 	}
 	sort.Strings(out.Errors)
 	sort.SliceStable(out.Observations, func(i, j int) bool {

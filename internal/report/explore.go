@@ -20,7 +20,7 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 		return err
 	}
 	for {
-		if _, err := fmt.Fprint(r.w, "\n  [1] findings  [2] dns  [3] endpoints  [4] server  [5] coverage\n  section or [enter] to finish › "); err != nil {
+		if _, err := fmt.Fprint(r.w, "\n  [1] findings  [2] dns  [3] routes  [4] server  [5] coverage\n  [6] api       [7] assets\n  section or [enter] to finish › "); err != nil {
 			return err
 		}
 		if !reader.Scan() {
@@ -33,12 +33,12 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 			if err := r.Overview(res); err != nil {
 				return err
 			}
-		case "1", "2", "3", "4", "5":
+		case "1", "2", "3", "4", "5", "6", "7":
 			if err := r.openSection(reader, res, strings.TrimSpace(reader.Text())); err != nil {
 				return err
 			}
 		default:
-			if _, err := fmt.Fprintln(r.w, "choose a section from 0 to 5, or q."); err != nil {
+			if _, err := fmt.Fprintln(r.w, "choose a section from 0 to 7, or q."); err != nil {
 				return err
 			}
 		}
@@ -111,8 +111,8 @@ func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice s
 		title = "hosts & dns"
 		section.hosts(res)
 	case "3":
-		title = "api & endpoints"
-		section.endpoints(res)
+		title = "other routes"
+		section.endpointRows(classifyEndpoints(res).routes)
 	case "4":
 		title = "http & tls"
 		section.target(res)
@@ -134,6 +134,16 @@ func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice s
 				fmt.Fprintf(&body, "  %s  %d ms\n", stage, ms)
 			}
 		}
+	case "6":
+		title = "api"
+		inventory := classifyEndpoints(res)
+		fmt.Fprintln(&body, "candidates")
+		section.endpointRows(inventory.api)
+		fmt.Fprintln(&body, "\ndocumentation")
+		section.endpointRows(inventory.docs)
+	case "7":
+		title = "static assets"
+		section.endpointRows(classifyEndpoints(res).assets)
 	}
 	lines := strings.Split(strings.TrimSpace(body.String()), "\n")
 	const pageSize = 16
@@ -210,34 +220,20 @@ func (r *Writer) hosts(res *engine.Result) {
 	}
 }
 
-func (r *Writer) endpoints(res *engine.Result) {
-	if len(res.Observations) > 0 {
-		rows := append([]engine.Observation(nil), res.Observations...)
-		sort.SliceStable(rows, func(i, j int) bool {
-			a, b := rows[i], rows[j]
-			if aAPI, bAPI := apiCandidate(a.RequestedURL, a.ContentType), apiCandidate(b.RequestedURL, b.ContentType); aAPI != bAPI {
-				return aAPI
-			}
-			return a.RequestedURL < b.RequestedURL
-		})
-		table := tabwriter.NewWriter(r.w, 0, 0, 3, ' ', 0)
-		fmt.Fprintln(table, "  outcome\tstatus\ttime\turl")
-		for _, row := range rows {
-			status, elapsed := "—", "—"
-			if row.Outcome == "fetched" {
-				status = fmt.Sprint(row.Status)
-				elapsed = fmt.Sprintf("%d ms", row.ElapsedMS)
-			}
-			fmt.Fprintf(table, "  %s\t%s\t%s\t%s\n", row.Outcome, status, elapsed, row.RequestedURL)
+func (r *Writer) endpointRows(rows []engine.Observation) {
+	if len(rows) == 0 {
+		fmt.Fprintln(r.w, "  none observed")
+		return
+	}
+	table := tabwriter.NewWriter(r.w, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(table, "  outcome\tstatus\ttime\turl")
+	for _, row := range rows {
+		status, elapsed := "—", "—"
+		if row.Status > 0 {
+			status = fmt.Sprint(row.Status)
+			elapsed = fmt.Sprintf("%d ms", row.ElapsedMS)
 		}
-		_ = table.Flush()
-		return
+		fmt.Fprintf(table, "  %s\t%s\t%s\t%s\n", row.Outcome, status, elapsed, row.RequestedURL)
 	}
-	if res.Graph == nil || res.Graph.EndpointCount() == 0 {
-		fmt.Fprintln(r.w, "no endpoints recorded.")
-		return
-	}
-	for _, endpoint := range res.Graph.Endpoints() {
-		fmt.Fprintln(r.w, " ", endpoint.String())
-	}
+	_ = table.Flush()
 }

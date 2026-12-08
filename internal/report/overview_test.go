@@ -25,6 +25,7 @@ func TestOverviewPrioritizesServerAPIsAndSubdomains(t *testing.T) {
 			{RequestedURL: "https://example.com/docs/reference/api", Status: 200, ContentType: "text/html"},
 			{RequestedURL: "https://example.com/manifest.json", Status: 200, ContentType: "application/json"},
 			{RequestedURL: "https://example.com/style.css", Status: 200, ContentType: "text/css"},
+			{RequestedURL: "https://example.com/api/logo.png", Status: 200, ContentType: "image/png"},
 		},
 	}
 	for _, endpoint := range []string{"/", "/help", "/contact"} {
@@ -40,13 +41,15 @@ func TestOverviewPrioritizesServerAPIsAndSubdomains(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := output.String()
-	for _, expected := range []string{"╭", "server", "via   fixture", "1 api candidates · 1 docs", "route", "type", "status", "time", "17 ms", "/api/items", "/docs/reference/api", "style.css", "dns address", "Missing CSP (3 observations)", "subdomains  1 resolved / 2 discovered", "app.example.com"} {
+	for _, expected := range []string{"╭", "server", "via   fixture", "candidates 1 · docs 1", "route", "type", "status", "time", "17 ms", "/api/items", "/docs/reference/api", "static assets 2", "manifest.json", "dns address", "Missing CSP (3 observations)", "subdomains  1 resolved / 2 discovered", "app.example.com"} {
 		if !strings.Contains(got, expected) {
 			t.Errorf("missing %q in %s", expected, got)
 		}
 	}
 	if strings.Index(got, "/api/items") > strings.Index(got, "/docs/reference/api") ||
-		strings.Index(got, "/docs/reference/api") > strings.Index(got, "style.css") || strings.Count(got, "Missing CSP") != 1 {
+		strings.Index(got, "/docs/reference/api") > strings.Index(got, "manifest.json") ||
+		strings.Contains(got, "style.css") || strings.Contains(got, "logo.png") ||
+		strings.Count(got, "Missing CSP") != 1 {
 		t.Fatal(got)
 	}
 	output.Reset()
@@ -56,12 +59,13 @@ func TestOverviewPrioritizesServerAPIsAndSubdomains(t *testing.T) {
 	var saved struct {
 		APICandidates []string `json:"api_candidates"`
 		APIDocs       []string `json:"api_docs"`
+		StaticAssets  []string `json:"static_assets"`
 	}
 	if err := json.Unmarshal(output.Bytes(), &saved); err != nil {
 		t.Fatal(err)
 	}
 	if len(saved.APICandidates) != 1 || saved.APICandidates[0] != res.Observations[0].RequestedURL ||
-		len(saved.APIDocs) != 1 || saved.APIDocs[0] != res.Observations[1].RequestedURL {
+		len(saved.APIDocs) != 1 || saved.APIDocs[0] != res.Observations[1].RequestedURL || len(saved.StaticAssets) != 2 {
 		t.Fatal(output.String())
 	}
 }

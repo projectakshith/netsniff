@@ -45,47 +45,48 @@ func (r *Writer) serverBox(res *engine.Result) {
 	fmt.Fprintf(r.w, "  %s\n", r.colour(ansiDim, "╰"+strings.Repeat("─", left+right+4)+"╯"))
 }
 
+type endpointRow struct {
+	kind string
+	data engine.Observation
+}
+
 func (r *Writer) overviewEndpoints(res *engine.Result) {
-	apis, docs := apiInventory(res)
-	type row struct {
-		kind string
-		data engine.Observation
+	inventory := classifyEndpoints(res)
+	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "api"),
+		r.colour(ansiDim, fmt.Sprintf("candidates %d · docs %d", len(inventory.api), len(inventory.docs))))
+	var apiRows []endpointRow
+	for _, entry := range inventory.api[:min(3, len(inventory.api))] {
+		apiRows = append(apiRows, endpointRow{"api", entry})
 	}
-	var rows []row
-	seen := make(map[string]bool)
-	for _, group := range []struct {
-		label string
-		limit int
-		items []engine.Observation
-	}{{"api", 3, apis}, {"docs", 1, docs}} {
-		for i, item := range group.items {
-			seen[item.RequestedURL] = true
-			if i < group.limit {
-				rows = append(rows, row{group.label, item})
-			}
-		}
+	if len(inventory.docs) > 0 {
+		apiRows = append(apiRows, endpointRow{"docs", inventory.docs[0]})
 	}
-	others := append([]engine.Observation(nil), res.Observations...)
-	sort.SliceStable(others, func(i, j int) bool {
-		a, b := others[i], others[j]
-		if aFetched, bFetched := a.Status != 0, b.Status != 0; aFetched != bFetched {
-			return aFetched
-		}
-		return a.RequestedURL < b.RequestedURL
-	})
-	for _, item := range others {
-		if seen[item.RequestedURL] || item.RequestedURL == res.Target.String() {
-			continue
-		}
-		seen[item.RequestedURL] = true
-		if len(rows) < 6 {
-			rows = append(rows, row{"other", item})
+	r.overviewEndpointTable(res, apiRows, len(inventory.api)+len(inventory.docs), "[6] api")
+
+	var routeRows []endpointRow
+	for _, entry := range inventory.routes {
+		if entry.RequestedURL != res.Target.String() && len(routeRows) < 3 {
+			routeRows = append(routeRows, endpointRow{"route", entry})
 		}
 	}
-	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "endpoints"),
-		r.colour(ansiDim, fmt.Sprintf("%d api candidates · %d docs", len(apis), len(docs))))
+	otherRoutes := len(inventory.routes)
+	for _, entry := range inventory.routes {
+		if entry.RequestedURL == res.Target.String() {
+			otherRoutes--
+			break
+		}
+	}
+	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "other routes"),
+		r.colour(ansiDim, fmt.Sprintf("%d observed", otherRoutes)))
+	r.overviewEndpointTable(res, routeRows, otherRoutes, "[3] routes")
+	if len(inventory.assets) > 0 {
+		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, fmt.Sprintf("static assets %d · [7] assets", len(inventory.assets))))
+	}
+}
+
+func (r *Writer) overviewEndpointTable(res *engine.Result, rows []endpointRow, total int, section string) {
 	if len(rows) == 0 {
-		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, "no additional endpoints observed"))
+		fmt.Fprintln(r.w, r.colour(ansiDim, "    none observed"))
 		return
 	}
 	header := fmt.Sprintf("    %-36s %-6s %-10s %s", "route", "type", "status", "time")
@@ -99,8 +100,8 @@ func (r *Writer) overviewEndpoints(res *engine.Result) {
 		fmt.Fprintf(r.w, "    %-36s %-6s %-10s %s\n",
 			displayLine(overviewURL(res, entry.data.RequestedURL), 36), entry.kind, status, elapsed)
 	}
-	if remaining := len(seen) - len(rows); remaining > 0 {
-		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, fmt.Sprintf("+%d more in endpoints", remaining)))
+	if remaining := total - len(rows); remaining > 0 {
+		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, fmt.Sprintf("+%d more · %s", remaining, section)))
 	}
 }
 
@@ -148,19 +149,20 @@ func overviewURL(res *engine.Result, raw string) string {
 	return u.RequestURI()
 }
 
-func apiInventory(res *engine.Result) (routes, docs []engine.Observation) {
-	var entries []engine.Observation
-	seen := make(map[string]bool)
-	for _, item := range res.Observations {
+type endpointInventory struct {
+	api, docs, routes, assets []engine.Observation
+}
+
+func classifyEndpoints(res *engine.Result) endpointInventory {
+	entries := append([]engine.Observation(nil), res.Observations...)
+	seen := make(map[string]bool, len(entries))
+	for _, item := range entries {
 		seen[item.RequestedURL] = true
-		if apiDocumentation(item.RequestedURL) || apiCandidate(item.RequestedURL, item.ContentType) {
-			entries = append(entries, item)
-		}
 	}
 	if res.Graph != nil {
 		for _, endpoint := range res.Graph.Endpoints() {
 			value := endpoint.String()
-			if !seen[value] && (apiDocumentation(value) || apiCandidate(value, "")) {
+			if !seen[value] {
 				entries = append(entries, engine.Observation{RequestedURL: value, Outcome: "discovered"})
 			}
 		}
@@ -172,14 +174,45 @@ func apiInventory(res *engine.Result) (routes, docs []engine.Observation) {
 		}
 		return a.RequestedURL < b.RequestedURL
 	})
+	var inventory endpointInventory
 	for _, item := range entries {
-		if apiDocumentation(item.RequestedURL) {
-			docs = append(docs, item)
-		} else {
-			routes = append(routes, item)
+		switch {
+		case apiDocumentation(item.RequestedURL):
+			inventory.docs = append(inventory.docs, item)
+		case isStaticAsset(item.RequestedURL, item.ContentType):
+			inventory.assets = append(inventory.assets, item)
+		case apiCandidate(item.RequestedURL, item.ContentType):
+			inventory.api = append(inventory.api, item)
+		default:
+			inventory.routes = append(inventory.routes, item)
 		}
 	}
-	return routes, docs
+	return inventory
+}
+
+func isStaticAsset(raw, contentType string) bool {
+	kind, _, _ := mime.ParseMediaType(contentType)
+	major, _, _ := strings.Cut(kind, "/")
+	switch major {
+	case "image", "font", "audio", "video":
+		return true
+	}
+	switch kind {
+	case "text/css", "text/javascript", "application/javascript", "application/wasm",
+		"application/font-woff", "application/manifest+json":
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".css", ".js", ".mjs", ".wasm", ".map", ".png", ".apng", ".jpg", ".jpeg", ".webp",
+		".gif", ".svg", ".ico", ".avif", ".woff", ".woff2", ".ttf", ".otf", ".webmanifest",
+		".mp3", ".wav", ".mp4", ".webm":
+		return true
+	}
+	return false
 }
 
 func apiDocumentation(raw string) bool {
