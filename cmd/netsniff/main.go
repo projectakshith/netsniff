@@ -72,8 +72,13 @@ type config struct {
 // run is the testable entry point. It never calls os.Exit, so tests can drive
 // it directly and assert on output and exit code.
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "compare" {
-		return runCompare(args[1:], stdout, stderr)
+	if len(args) > 0 {
+		switch args[0] {
+		case "compare":
+			return runCompare(args[1:], stdout, stderr)
+		case "har":
+			return runHAR(args[1:], stdout, stderr)
+		}
 	}
 	cfg, err := parseFlags(args, stderr)
 	if errors.Is(err, flag.ErrHelp) {
@@ -157,7 +162,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	minSev := fs.String("min-severity", "info", "filter text findings below this severity: info, low, medium, high, critical")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "netsniff %s - reconnaissance for a single URL\n\n", version)
-		fmt.Fprintf(stderr, "usage:\n  netsniff [flags] <url>\n  netsniff compare <before.json> <after.json>\n\n")
+		fmt.Fprintf(stderr, "usage:\n  netsniff [flags] <url>\n  netsniff compare <before.json> <after.json>\n  netsniff har <capture.har>\n\n")
 		fmt.Fprintf(stderr, "examples:\n")
 		fmt.Fprintf(stderr, "  netsniff https://example.com\n")
 		fmt.Fprintf(stderr, "  netsniff -assets https://example.com\n")
