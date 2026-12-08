@@ -69,14 +69,15 @@ func (o Options) withDefaults() Options {
 
 // SubdomainInventory summarizes certificate discovery and DNS verification.
 type SubdomainInventory struct {
-	Sources      []string `json:"sources,omitempty"`
-	CoverageNote string   `json:"coverage_note,omitempty"`
-	Domain       string   `json:"domain"`
-	Discovered   int      `json:"discovered"`
-	Resolved     int      `json:"resolved"`
-	Unresolved   []string `json:"unresolved,omitempty"`
-	Unknown      []string `json:"unknown,omitempty"`
-	Unchecked    []string `json:"unchecked,omitempty"`
+	DiscoveryError string   `json:"discovery_error,omitempty"`
+	Sources        []string `json:"sources,omitempty"`
+	CoverageNote   string   `json:"coverage_note,omitempty"`
+	Domain         string   `json:"domain"`
+	Discovered     int      `json:"discovered"`
+	Resolved       int      `json:"resolved"`
+	Unresolved     []string `json:"unresolved,omitempty"`
+	Unknown        []string `json:"unknown,omitempty"`
+	Unchecked      []string `json:"unchecked,omitempty"`
 }
 
 // Result is the complete output of one scan.

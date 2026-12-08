@@ -215,8 +215,12 @@ func (r *Writer) assets(res *engine.Result) {
 
 func (r *Writer) discovery(res *engine.Result) {
 	if subdomains := res.Subdomains; subdomains != nil {
-		fmt.Fprintf(r.w, "subdomains %d discovered, %d resolved, %d unresolved, %d lookup errors, %d unchecked\n",
-			subdomains.Discovered, subdomains.Resolved, len(subdomains.Unresolved), len(subdomains.Unknown), len(subdomains.Unchecked))
+		if subdomains.DiscoveryError != "" && subdomains.Discovered == 0 {
+			fmt.Fprintln(r.w, "subdomains  discovery unavailable")
+		} else {
+			fmt.Fprintf(r.w, "subdomains %d discovered, %d resolved, %d unresolved, %d lookup errors, %d unchecked\n",
+				subdomains.Discovered, subdomains.Resolved, len(subdomains.Unresolved), len(subdomains.Unknown), len(subdomains.Unchecked))
+		}
 		if len(subdomains.Sources) > 0 {
 			fmt.Fprintf(r.w, "  sources %s\n", strings.Join(subdomains.Sources, ", "))
 		}

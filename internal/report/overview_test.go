@@ -69,3 +69,35 @@ func TestOverviewPrioritizesServerAPIsAndSubdomains(t *testing.T) {
 		t.Fatal(output.String())
 	}
 }
+
+func TestOverviewDistinguishesDiscoveryFailureFromEmptyResults(t *testing.T) {
+	const reason = "crt.sh: HTTP 502\nCert Spotter: HTTP 429"
+	res := &engine.Result{
+		Graph: asset.NewGraph(), Findings: finding.NewSet(),
+		Subdomains: &engine.SubdomainInventory{Domain: "example.com", DiscoveryError: reason},
+		Errors:     []string{"subdomains: " + reason},
+	}
+	var output bytes.Buffer
+	writer := NewWriter(&output, Options{})
+	if err := writer.Overview(res); err != nil {
+		t.Fatal(err)
+	}
+	text := output.String()
+	for _, want := range []string{"discovery unavailable", "crt.sh: HTTP 502", "Cert Spotter: HTTP 429"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in %s", want, text)
+		}
+	}
+	if strings.Contains(text, "0 resolved / 0 discovered") || strings.Contains(text, "some checks failed") {
+		t.Fatal(text)
+	}
+	res.Subdomains.DiscoveryError = ""
+	res.Errors = nil
+	output.Reset()
+	if err := writer.Overview(res); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "0 resolved / 0 discovered") {
+		t.Fatal(output.String())
+	}
+}

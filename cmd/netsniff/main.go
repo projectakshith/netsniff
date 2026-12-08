@@ -392,6 +392,7 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 		}
 	}
 	if subErr != nil {
+		res.Subdomains.DiscoveryError = subErr.Error()
 		res.Errors = append(res.Errors, fmt.Sprintf("subdomains: %v", subErr))
 	}
 	return res, err

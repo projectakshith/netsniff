@@ -111,8 +111,27 @@ func (r *Writer) overviewSubdomains(res *engine.Result) {
 	if sub == nil {
 		return
 	}
-	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "subdomains"),
-		r.colour(ansiDim, fmt.Sprintf("%d resolved / %d discovered", sub.Resolved, sub.Discovered)))
+	status := fmt.Sprintf("%d resolved / %d discovered", sub.Resolved, sub.Discovered)
+	statusColour := ansiDim
+	if sub.DiscoveryError != "" {
+		statusColour = ansiYellow
+		if sub.Discovered == 0 {
+			status = "discovery unavailable"
+		} else {
+			status += " · partial"
+		}
+	} else if sub.CoverageNote != "" && sub.Discovered == 0 {
+		status = "fallback returned no names"
+		statusColour = ansiYellow
+	}
+	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "subdomains"), r.colour(statusColour, status))
+	if sub.DiscoveryError != "" {
+		for _, providerError := range strings.Split(sub.DiscoveryError, "\n") {
+			fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, displayLine(providerError, 72)))
+		}
+	} else if sub.CoverageNote != "" {
+		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, "limited fallback · details in [5] coverage"))
+	}
 	domain := strings.ToLower(strings.TrimSuffix(sub.Domain, "."))
 	shown := 0
 	for _, host := range res.Graph.Hosts() {

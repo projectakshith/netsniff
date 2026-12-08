@@ -58,12 +58,11 @@ func (r *Writer) Overview(res *engine.Result) error {
 	fmt.Fprintf(buffer, "\n  %s  %s\n", r.colour(ansiBold, "coverage"),
 		r.colour(ansiDim, fmt.Sprintf("%d endpoints · %d fetched · %d failed · %d skipped",
 			res.Graph.EndpointCount(), res.Fetched, res.Failed, res.Skipped)))
-	if len(res.Errors) > 0 || (res.Subdomains != nil && res.Subdomains.CoverageNote != "") {
-		reason := "some checks failed"
-		if res.Subdomains != nil && res.Subdomains.CoverageNote != "" {
-			reason = "certificate discovery used a limited fallback"
+	for _, message := range res.Errors {
+		if !strings.HasPrefix(message, "subdomains: ") {
+			fmt.Fprintf(buffer, "    %s\n", r.colour(ansiYellow, "some checks failed · [5] coverage"))
+			break
 		}
-		fmt.Fprintf(buffer, "    %s\n", r.colour(ansiYellow, reason))
 	}
 	minimum := max(r.opt.MinimalSeverity, finding.SeverityMedium)
 	type findingGroup struct {

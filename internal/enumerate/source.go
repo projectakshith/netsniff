@@ -3,6 +3,7 @@ package enumerate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -99,6 +100,10 @@ func readCTJSON(ctx context.Context, client *http.Client, endpoint *url.URL, out
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			return requestErr.Err
+		}
 		return err
 	}
 	defer resp.Body.Close()
