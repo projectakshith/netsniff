@@ -7,3 +7,4 @@ smith.exe
 .env
 *.jsonl
 *.sarif
+bin/
