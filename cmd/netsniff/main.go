@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -149,6 +150,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if saveErr != nil {
 			fmt.Fprintf(stderr, "netsniff: save report: %v\n", saveErr)
 		} else if !cfg.quiet && !cfg.json {
+			if cwd, cwdErr := os.Getwd(); cwdErr == nil {
+				if relative, relErr := filepath.Rel(cwd, path); relErr == nil && len(relative) < len(path) {
+					path = relative
+				}
+			}
 			fmt.Fprintf(stderr, "  saved  %s\n", path)
 		}
 	}

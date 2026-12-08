@@ -24,7 +24,6 @@ type scanProgress struct {
 	mu       sync.Mutex
 	out      io.Writer
 	terminal bool
-	colour   bool
 	started  time.Time
 	active   [stageCount]time.Time
 	fetched  int
@@ -43,12 +42,12 @@ func isTerminal(w io.Writer) bool {
 }
 
 func newScanProgress(out io.Writer, target string, terminal bool) *scanProgress {
-	p := &scanProgress{out: out, terminal: terminal, colour: terminal && os.Getenv("NO_COLOR") == "", started: time.Now()}
-	title := "netsniff"
-	if p.colour {
-		title = "\x1b[1;36m" + title + "\x1b[0m"
+	p := &scanProgress{out: out, terminal: terminal, started: time.Now()}
+	if terminal {
+		fmt.Fprintf(out, "\n  netsniff · %s\n", target)
+	} else {
+		fmt.Fprintf(out, "\n  netsniff  target  %s\n\n", target)
 	}
-	fmt.Fprintf(out, "\n  ╭────────────╮\n  │  %s  │\n  ╰────────────╯\n  target  %s\n\n", title, target)
 	if terminal {
 		p.stop = make(chan struct{})
 		p.done = make(chan struct{})
@@ -121,19 +120,9 @@ func (p *scanProgress) finish(stage scanStage, status, detail string) {
 	p.active[stage] = time.Time{}
 	if p.terminal {
 		fmt.Fprint(p.out, "\r\x1b[2K")
+		return
 	}
-	label := fmt.Sprintf("%-5s", status)
-	if p.colour {
-		switch status {
-		case "ok":
-			label = "\x1b[32m" + label + "\x1b[0m"
-		case "warn":
-			label = "\x1b[33m" + label + "\x1b[0m"
-		case "fail":
-			label = "\x1b[31m" + label + "\x1b[0m"
-		}
-	}
-	fmt.Fprintf(p.out, "  %s %-12s %s  (%s)\n", label, stageNames[stage], detail, elapsed)
+	fmt.Fprintf(p.out, "  %-5s %-12s %s  (%s)\n", status, stageNames[stage], detail, elapsed)
 }
 
 func (p *scanProgress) close() {
@@ -143,6 +132,8 @@ func (p *scanProgress) close() {
 	if p.terminal {
 		close(p.stop)
 		<-p.done
+		fmt.Fprint(p.out, "\r\x1b[2K")
+		return
 	}
 	fmt.Fprintln(p.out)
 }

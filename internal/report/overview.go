@@ -36,7 +36,7 @@ func serverBox(w io.Writer, res *engine.Result) {
 	border := strings.Repeat("─", width+2)
 	fmt.Fprintf(w, "\n  ╭%s╮\n", border)
 	for _, row := range []string{
-		"server details", "http    " + status, "server  " + banner,
+		"server details · http " + status, "server  " + banner,
 		"ip      " + addresses, "tls     " + tls,
 	} {
 		line := displayLine(row, width)
@@ -47,7 +47,7 @@ func serverBox(w io.Writer, res *engine.Result) {
 
 func overviewInventory(w io.Writer, res *engine.Result) {
 	const preview = 3
-	apis := apiObservations(res)
+	apis, docs := apiInventory(res)
 	fmt.Fprintf(w, "\n  api candidates (%d)\n", len(apis))
 	for _, entry := range apis[:min(preview, len(apis))] {
 		status := entry.Outcome
@@ -58,6 +58,9 @@ func overviewInventory(w io.Writer, res *engine.Result) {
 	}
 	if more := len(apis) - preview; more > 0 {
 		fmt.Fprintf(w, "  +%d more · [3] api & endpoints\n", more)
+	}
+	if len(docs) > 0 {
+		fmt.Fprintf(w, "  api docs (%d)  %s\n", len(docs), displayLine(docs[0].RequestedURL, 53))
 	}
 	sub := res.Subdomains
 	if sub == nil {
@@ -88,22 +91,21 @@ func overviewInventory(w io.Writer, res *engine.Result) {
 	}
 }
 
-func apiObservations(res *engine.Result) []engine.Observation {
+func apiInventory(res *engine.Result) (routes, docs []engine.Observation) {
 	var entries []engine.Observation
 	seen := make(map[string]bool)
 	for _, item := range res.Observations {
 		seen[item.RequestedURL] = true
-		if apiCandidate(item.RequestedURL, item.ContentType) {
+		if apiDocumentation(item.RequestedURL) || apiCandidate(item.RequestedURL, item.ContentType) {
 			entries = append(entries, item)
 		}
 	}
-	if res.Graph == nil {
-		return entries
-	}
-	for _, endpoint := range res.Graph.Endpoints() {
-		value := endpoint.String()
-		if !seen[value] && apiCandidate(value, "") {
-			entries = append(entries, engine.Observation{RequestedURL: value, Outcome: "discovered"})
+	if res.Graph != nil {
+		for _, endpoint := range res.Graph.Endpoints() {
+			value := endpoint.String()
+			if !seen[value] && (apiDocumentation(value) || apiCandidate(value, "")) {
+				entries = append(entries, engine.Observation{RequestedURL: value, Outcome: "discovered"})
+			}
 		}
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
@@ -113,7 +115,31 @@ func apiObservations(res *engine.Result) []engine.Observation {
 		}
 		return a.RequestedURL < b.RequestedURL
 	})
-	return entries
+	for _, item := range entries {
+		if apiDocumentation(item.RequestedURL) {
+			docs = append(docs, item)
+		} else {
+			routes = append(routes, item)
+		}
+	}
+	return routes, docs
+}
+
+func apiDocumentation(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	value := strings.ToLower(u.Path)
+	switch path.Base(value) {
+	case "openapi.json", "openapi.yaml", "openapi.yml", "swagger.json", "swagger.yaml", "swagger.yml", "api-docs":
+		return true
+	}
+	if strings.HasPrefix(value, "/docs/") || strings.HasPrefix(value, "/documentation/") ||
+		strings.HasPrefix(value, "/reference/") {
+		return apiCandidate(raw, "")
+	}
+	return false
 }
 
 func apiCandidate(raw, contentType string) bool {

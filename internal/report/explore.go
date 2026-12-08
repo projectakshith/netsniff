@@ -61,18 +61,39 @@ func (r *Writer) Overview(res *engine.Result) error {
 		return err
 	}
 	if len(res.Errors) > 0 || (res.Subdomains != nil && res.Subdomains.CoverageNote != "") {
-		fmt.Fprintln(buffer, "\n  coverage is partial · see coverage for details")
+		reason := "some checks failed"
+		if res.Subdomains != nil && res.Subdomains.CoverageNote != "" {
+			reason = "certificate discovery used a limited fallback"
+		}
+		fmt.Fprintf(buffer, "  partial coverage · %s [5]\n", reason)
 	}
 	minimum := max(r.opt.MinimalSeverity, finding.SeverityMedium)
-	for i, item := range res.Findings.Sorted() {
-		if i == 3 || item.Severity < minimum {
+	type findingGroup struct {
+		severity finding.Severity
+		title    string
+	}
+	var groups []findingGroup
+	countByGroup := make(map[findingGroup]int)
+	for _, item := range res.Findings.Sorted() {
+		if item.Severity < minimum {
 			break
 		}
-		if i == 0 {
-			fmt.Fprintln(buffer, "\n  top findings")
+		group := findingGroup{item.Severity, item.Title}
+		if countByGroup[group] == 0 {
+			groups = append(groups, group)
 		}
-		severity := item.Severity.String()
-		fmt.Fprintf(buffer, "  %s  %s\n", r.colour(severityColour(item.Severity), fmt.Sprintf("%-8s", severity)), item.Title)
+		countByGroup[group]++
+	}
+	if len(groups) > 0 {
+		fmt.Fprintln(buffer, "\n  top findings")
+	}
+	for _, group := range groups[:min(3, len(groups))] {
+		suffix := ""
+		if count := countByGroup[group]; count > 1 {
+			suffix = fmt.Sprintf(" (%d observations)", count)
+		}
+		severity := r.colour(severityColour(group.severity), fmt.Sprintf("%-8s", group.severity))
+		fmt.Fprintf(buffer, "  %s  %s%s\n", severity, group.title, suffix)
 	}
 	return buffer.Flush()
 }
