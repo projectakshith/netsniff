@@ -173,6 +173,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			// Let Ctrl-C exit the explorer after the scan has completed.
 			stop()
 			write = func(result *engine.Result) error { return w.Explore(stdin, result) }
+		} else if cfg.interactive && !cfg.assets && !cfg.evidence {
+			write = w.Overview
 		}
 		if err := write(res); err != nil {
 			fmt.Fprintf(stderr, "netsniff: write report: %v\n", err)

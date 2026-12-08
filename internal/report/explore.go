@@ -6,32 +6,31 @@ import (
 	"fmt"
 	"io"
 	"sort"
-	"strconv"
-
-	"github.com/projectakshith/netsniff/internal/finding"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/projectakshith/netsniff/internal/engine"
+	"github.com/projectakshith/netsniff/internal/finding"
 )
 
 // Explore lets a terminal user open sections of an already completed scan.
 func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 	reader := bufio.NewScanner(input)
-	if err := r.overview(res); err != nil {
+	if err := r.Overview(res); err != nil {
 		return err
 	}
 	for {
-		if _, err := fmt.Fprint(r.w, "\n[1] findings  [2] hosts & dns  [3] endpoints\n[4] http & tls  [5] coverage  [0] overview  [q] quit\nopen section › "); err != nil {
+		if _, err := fmt.Fprint(r.w, "\n[1] findings  [2] hosts & dns  [3] endpoints\n[4] http & tls  [5] coverage  [0] overview\nsection or [enter] to finish › "); err != nil {
 			return err
 		}
 		if !reader.Scan() {
 			return reader.Err()
 		}
 		switch strings.ToLower(strings.TrimSpace(reader.Text())) {
-		case "q", "quit":
+		case "", "q", "quit":
 			return nil
 		case "0":
-			if err := r.overview(res); err != nil {
+			if err := r.Overview(res); err != nil {
 				return err
 			}
 		case "1", "2", "3", "4", "5":
@@ -46,17 +45,47 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 	}
 }
 
-func (r *Writer) overview(res *engine.Result) error {
-	status := "http unavailable"
+// Overview prints the results most readers need before opening details.
+func (r *Writer) Overview(res *engine.Result) error {
+	status := "unavailable"
+	tls := "—"
 	if res.Page != nil && res.Page.Response != nil {
-		status = fmt.Sprintf("http %d", res.Page.Response.Status)
+		response := res.Page.Response
+		status = fmt.Sprintf("%d · %d ms", response.Status, response.Duration.Milliseconds())
+		if response.TLS != nil {
+			tls = strings.ToLower(response.TLS.VersionName())
+		}
 	}
-	_, err := fmt.Fprintf(r.w,
-		"\n%s  %s\n%s\n\n  %d findings  ·  %d hosts  ·  %d endpoints\n  %d fetched   ·  %d failed ·  %d skipped ·  %d scan errors\n",
-		r.colour(ansiBold, "scan overview"), status, res.Target.String(),
-		res.Findings.Len(), res.Graph.HostCount(), res.Graph.EndpointCount(),
-		res.Fetched, res.Failed, res.Skipped, len(res.Errors))
-	return err
+	buffer := bufio.NewWriter(r.w)
+	fmt.Fprintf(buffer, "\n%s  %s\n\n", r.colour(ansiBold, "scan overview"), res.Target.String())
+	table := tabwriter.NewWriter(buffer, 0, 0, 3, ' ', 0)
+	fmt.Fprintf(table, "  web\thttp %s\t%s\n", status, tls)
+	fmt.Fprintf(table, "  inventory\t%d hosts\t%d endpoints\n", res.Graph.HostCount(), res.Graph.EndpointCount())
+	fmt.Fprintf(table, "  coverage\t%d fetched\t%d failed · %d skipped\n", res.Fetched, res.Failed, res.Skipped)
+	if sub := res.Subdomains; sub != nil {
+		fmt.Fprintf(table, "  subdomains\t%d discovered\t%d resolved · %d unchecked\n", sub.Discovered, sub.Resolved, len(sub.Unchecked))
+	}
+	counts := res.Findings.CountBySeverity()
+	fmt.Fprintf(table, "  findings\t%d total\t%d critical · %d high · %d medium\n",
+		res.Findings.Len(), counts[finding.SeverityCritical], counts[finding.SeverityHigh], counts[finding.SeverityMedium])
+	if err := table.Flush(); err != nil {
+		return err
+	}
+	if len(res.Errors) > 0 || (res.Subdomains != nil && res.Subdomains.CoverageNote != "") {
+		fmt.Fprintln(buffer, "\n  coverage is partial · see coverage for details")
+	}
+	minimum := max(r.opt.MinimalSeverity, finding.SeverityMedium)
+	for i, item := range res.Findings.Sorted() {
+		if i == 3 || item.Severity < minimum {
+			break
+		}
+		if i == 0 {
+			fmt.Fprintln(buffer, "\n  top findings")
+		}
+		severity := item.Severity.String()
+		fmt.Fprintf(buffer, "  %s  %s\n", r.colour(severityColour(item.Severity), fmt.Sprintf("%-8s", severity)), item.Title)
+	}
+	return buffer.Flush()
 }
 
 func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice string) error {
@@ -66,7 +95,9 @@ func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice s
 	title := ""
 	switch choice {
 	case "1":
-		return r.exploreFindings(reader, res)
+		title = "findings"
+		section.opt.ShowEvidence = true
+		section.findings(res)
 	case "2":
 		title = "hosts & dns"
 		section.hosts(res)
@@ -117,62 +148,6 @@ func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice s
 		}
 	}
 	return nil
-}
-
-func (r *Writer) exploreFindings(reader *bufio.Scanner, res *engine.Result) error {
-	var findings []finding.Finding
-	for _, item := range res.Findings.Sorted() {
-		if item.Severity >= r.opt.MinimalSeverity {
-			findings = append(findings, item)
-		}
-	}
-	if len(findings) == 0 {
-		_, err := fmt.Fprintln(r.w, "\nno findings at the selected severity.")
-		return err
-	}
-
-	const pageSize = 10
-	start := 0
-	for {
-		end := min(start+pageSize, len(findings))
-		if _, err := fmt.Fprintf(r.w, "\nfindings  %d–%d of %d\n\n", start+1, end, len(findings)); err != nil {
-			return err
-		}
-		for i, item := range findings[start:end] {
-			if _, err := fmt.Fprintf(r.w, "  [%d] %-8s %s\n", start+i+1, item.Severity, item.Title); err != nil {
-				return err
-			}
-		}
-		if _, err := fmt.Fprint(r.w, "\nenter a finding number · [n] next · [p] previous · [b] back › "); err != nil {
-			return err
-		}
-		if !reader.Scan() {
-			return reader.Err()
-		}
-		switch answer := strings.ToLower(strings.TrimSpace(reader.Text())); answer {
-		case "", "b":
-			return nil
-		case "n":
-			if end < len(findings) {
-				start = end
-			}
-		case "p":
-			start = max(0, start-pageSize)
-		default:
-			index, err := strconv.Atoi(answer)
-			if err != nil || index < start+1 || index > end {
-				continue
-			}
-			var body bytes.Buffer
-			detail := *r
-			detail.w = &body
-			detail.opt.ShowEvidence = true
-			detail.finding(findings[index-1], index)
-			if _, err := io.Copy(r.w, &body); err != nil {
-				return err
-			}
-		}
-	}
 }
 
 func (r *Writer) hosts(res *engine.Result) {
@@ -227,6 +202,22 @@ func (r *Writer) hosts(res *engine.Result) {
 }
 
 func (r *Writer) endpoints(res *engine.Result) {
+	if len(res.Observations) > 0 {
+		rows := append([]engine.Observation(nil), res.Observations...)
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].RequestedURL < rows[j].RequestedURL })
+		table := tabwriter.NewWriter(r.w, 0, 0, 3, ' ', 0)
+		fmt.Fprintln(table, "  outcome\tstatus\ttime\turl")
+		for _, row := range rows {
+			status, elapsed := "—", "—"
+			if row.Outcome == "fetched" {
+				status = fmt.Sprint(row.Status)
+				elapsed = fmt.Sprintf("%d ms", row.ElapsedMS)
+			}
+			fmt.Fprintf(table, "  %s\t%s\t%s\t%s\n", row.Outcome, status, elapsed, row.RequestedURL)
+		}
+		_ = table.Flush()
+		return
+	}
 	if res.Graph == nil || res.Graph.EndpointCount() == 0 {
 		fmt.Fprintln(r.w, "no endpoints recorded.")
 		return
