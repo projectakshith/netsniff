@@ -48,7 +48,7 @@ const (
 var version = "dev"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 // config is the parsed command line.
@@ -56,6 +56,7 @@ type config struct {
 	target      string
 	json        bool
 	quiet       bool
+	interactive bool
 	colour      bool
 	evidence    bool
 	assets      bool
@@ -71,7 +72,7 @@ type config struct {
 
 // run is the testable entry point. It never calls os.Exit, so tests can drive
 // it directly and assert on output and exit code.
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case "compare":
@@ -126,7 +127,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 			MinimalSeverity: cfg.minSeverity,
 			ShowAssets:      cfg.assets,
 		})
-		if err := w.Write(res); err != nil {
+		write := w.Write
+		inFile, _ := stdin.(*os.File)
+		if cfg.interactive && !cfg.quiet && !cfg.assets && !cfg.evidence &&
+			inFile != nil && isTerminal(inFile) && isTerminal(stdout) {
+			// Let Ctrl-C exit the explorer after the scan has completed.
+			stop()
+			write = func(result *engine.Result) error { return w.Explore(stdin, result) }
+		}
+		if err := write(res); err != nil {
 			fmt.Fprintf(stderr, "netsniff: write report: %v\n", err)
 			return exitFailed
 		}
@@ -145,6 +154,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs := flag.NewFlagSet("netsniff", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
+	fs.BoolVar(&cfg.interactive, "interactive", true, "browse report sections when using a terminal")
 	fs.BoolVar(&cfg.quiet, "quiet", false, "suppress scan progress")
 	fs.BoolVar(&cfg.json, "json", false, "emit the full machine-readable JSON report")
 	fs.BoolVar(&cfg.colour, "colour", false, "force ANSI colour (also: -color)")

@@ -194,6 +194,20 @@ func (r *Writer) assets(res *engine.Result) {
 	fmt.Fprintf(r.w, "%s\n", strings.Repeat("─", 60))
 	fmt.Fprintf(r.w, "hosts     %d\n", len(hosts))
 	fmt.Fprintf(r.w, "endpoints %d\n", len(eps))
+	r.discovery(res)
+
+	if r.opt.ShowAssets {
+		fmt.Fprintln(r.w, "\nHosts & DNS")
+		r.hosts(res)
+		fmt.Fprintln(r.w, "\nEndpoints")
+		r.endpoints(res)
+	} else if len(eps) > 0 {
+		fmt.Fprintf(r.w, "\n%s\n", r.colour(ansiDim, "  (use --assets to list every endpoint)"))
+	}
+	fmt.Fprintln(r.w)
+}
+
+func (r *Writer) discovery(res *engine.Result) {
 	if subdomains := res.Subdomains; subdomains != nil {
 		fmt.Fprintf(r.w, "subdomains %d discovered, %d resolved, %d unresolved, %d lookup errors, %d unchecked\n",
 			subdomains.Discovered, subdomains.Resolved, len(subdomains.Unresolved), len(subdomains.Unknown), len(subdomains.Unchecked))
@@ -205,29 +219,6 @@ func (r *Writer) assets(res *engine.Result) {
 		}
 	}
 
-	if r.opt.ShowAssets {
-		fmt.Fprintln(r.w)
-		for _, host := range hosts {
-			fmt.Fprintf(r.w, "  %s  %s\n", host.Name, joinAddrs(host))
-		}
-		if res.Subdomains != nil {
-			for _, name := range res.Subdomains.Unresolved {
-				fmt.Fprintf(r.w, "  %s  no addresses\n", name)
-			}
-			for _, name := range res.Subdomains.Unknown {
-				fmt.Fprintf(r.w, "  %s  DNS lookup failed\n", name)
-			}
-			for _, name := range res.Subdomains.Unchecked {
-				fmt.Fprintf(r.w, "  %s  DNS unchecked\n", name)
-			}
-		}
-		for _, e := range eps {
-			fmt.Fprintf(r.w, "  %s\n", e.String())
-		}
-	} else if len(eps) > 0 {
-		fmt.Fprintf(r.w, "\n%s\n", r.colour(ansiDim, "  (use --assets to list every endpoint)"))
-	}
-	fmt.Fprintln(r.w)
 }
 
 func (r *Writer) summary(res *engine.Result) {
