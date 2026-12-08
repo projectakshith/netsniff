@@ -66,6 +66,7 @@ type config struct {
 	assets      bool
 	probes      bool
 	subdomains  bool
+	subfinder   bool
 	insecure    bool
 	timeout     time.Duration
 	concurrency int
@@ -212,6 +213,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs.BoolVar(&cfg.evidence, "evidence", false, "show the evidence behind each finding")
 	fs.BoolVar(&cfg.assets, "assets", false, "list every discovered endpoint")
 	fs.BoolVar(&cfg.probes, "probes", false, "probe well-known sensitive paths (louder on the target)")
+	fs.BoolVar(&cfg.subfinder, "subfinder", false, "try installed subfinder when certificate discovery is incomplete")
 	fs.BoolVar(&cfg.subdomains, "subdomains", true, "discover subdomains via certificate logs and verify their dns")
 	fs.BoolVar(&cfg.insecure, "insecure", false, "skip tls verification but still report the failure")
 	fs.DurationVar(&cfg.timeout, "timeout", 60*time.Second, "overall scan deadline")
@@ -235,6 +237,9 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 		return cfg, err
 	}
 
+	if cfg.subfinder && !cfg.subdomains {
+		return cfg, errors.New("-subfinder requires subdomain discovery")
+	}
 	if cfg.saveRaw && !cfg.save {
 		return cfg, errors.New("-save-raw requires -save")
 	}
@@ -343,7 +348,11 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 		go func() {
 			defer wg.Done()
 			started := time.Now()
-			subdomains, subErr = enumerate.New(nil, nil, enumerate.Options{}).Find(ctx, target.Hostname())
+			opts := enumerate.Options{}
+			if cfg.subfinder {
+				opts.AdditionalFallback = enumerate.Subfinder{}
+			}
+			subdomains, subErr = enumerate.New(nil, nil, opts).Find(ctx, target.Hostname())
 			ctElapsed = time.Since(started)
 			status := "ok"
 			if subErr != nil || subdomains.CoverageNote != "" || len(subdomains.Unknown)+len(subdomains.Unchecked) > 0 {

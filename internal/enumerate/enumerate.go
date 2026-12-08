@@ -27,6 +27,8 @@ const DefaultConcurrency = 20
 
 // Options configures enumeration.
 type Options struct {
+	// AdditionalFallback supplies names when certificate discovery is incomplete.
+	AdditionalFallback Source
 	// Concurrency caps simultaneous DNS lookups. Values below 1 use the
 	// default.
 	Concurrency int
@@ -36,8 +38,6 @@ type Options struct {
 	// MaxCandidates caps how many names are verified, protecting against a
 	// CT log returning tens of thousands of names for a large domain.
 	MaxCandidates int
-	Discovered    int
-	Unknown       []string
 }
 
 // UnlimitedCandidates disables the cap when set explicitly.
@@ -109,6 +109,7 @@ func (f *Finder) Find(ctx context.Context, apex string) (*Result, error) {
 	}
 
 	names, err := f.source.Names(ctx, apex)
+	incomplete := err != nil
 	switch f.source.(type) {
 	case fallbackSource, CertificateTransparency:
 		res.Sources = []string{"crt.sh"}
@@ -121,7 +122,18 @@ func (f *Finder) Find(ctx context.Context, apex string) (*Result, error) {
 		res.Sources = []string{"Cert Spotter"}
 		err = nil
 	} else if _, fallback := f.source.(fallbackSource); fallback && err != nil && len(names) > 0 {
-		res.Sources = []string{"crt.sh", "Cert Spotter"}
+		res.Sources = []string{"Cert Spotter"}
+	}
+	if incomplete && f.opts.AdditionalFallback != nil && ctx.Err() == nil {
+		extra, extraErr := f.opts.AdditionalFallback.Names(ctx, apex)
+		extra = buildCandidates(apex, extra, nil)
+		if len(extra) > 0 {
+			names = append(names, extra...)
+			res.Sources = append(res.Sources, "subfinder")
+		} else if extraErr == nil {
+			extraErr = errors.New("subfinder: no additional names returned")
+		}
+		err = errors.Join(err, extraErr)
 	}
 	if err != nil && len(names) == 0 {
 		return res, err

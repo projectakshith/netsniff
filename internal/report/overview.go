@@ -125,6 +125,9 @@ func (r *Writer) overviewSubdomains(res *engine.Result) {
 		statusColour = ansiYellow
 	}
 	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "subdomains"), r.colour(statusColour, status))
+	if sub.Discovered > 0 && len(sub.Sources) > 0 {
+		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, "sources  "+strings.Join(sub.Sources, ", ")))
+	}
 	if sub.DiscoveryError != "" {
 		for _, providerError := range strings.Split(sub.DiscoveryError, "\n") {
 			fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, displayLine(providerError, 72)))
