@@ -129,11 +129,13 @@ func (f *Finder) Find(ctx context.Context, apex string) (*Result, error) {
 	if err != nil && f.opts.AdditionalFallback != nil && additional == nil && ctx.Err() == nil {
 		startAdditional()
 	}
-	switch f.source.(type) {
-	case fallbackSource, CertificateTransparency:
-		res.Sources = []string{"crt.sh"}
-	case CertSpotter:
-		res.Sources = []string{"Cert Spotter"}
+	if err == nil || len(names) > 0 {
+		switch f.source.(type) {
+		case fallbackSource, CertificateTransparency:
+			res.Sources = []string{"crt.sh"}
+		case CertSpotter:
+			res.Sources = []string{"Cert Spotter"}
+		}
 	}
 	var notice fallbackNotice
 	if errors.As(err, &notice) {

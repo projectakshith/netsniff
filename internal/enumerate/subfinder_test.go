@@ -94,9 +94,9 @@ func TestFinderRunsFallbackProvidersInParallel(t *testing.T) {
 		}
 		return nil, errors.New("subfinder unavailable")
 	})})
-	_, err := finder.Find(ctx, "example.com")
-	if err == nil {
-		t.Fatal("missing provider errors")
+	result, err := finder.Find(ctx, "example.com")
+	if err == nil || len(result.Sources) != 0 {
+		t.Fatalf("unexpected discovery result: %+v, %v", result, err)
 	}
 	certConcurrent := <-certOverlap
 	select {
