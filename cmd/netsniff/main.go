@@ -18,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -99,11 +100,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	res, err := scan(ctx, cfg, target)
 	if err != nil {
 		fmt.Fprintf(stderr, "netsniff: %v\n", err)
-		return exitFailed
 	}
 
-	// Report to a buffer first: a write failure to stdout must not be
-	// confused with a scan failure.
+	// Render partial results even when the initial HTTP fetch failed.
 	if cfg.json {
 		if err := report.JSON(stdout, res); err != nil {
 			fmt.Fprintf(stderr, "netsniff: write json: %v\n", err)
@@ -122,6 +121,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if err != nil {
+		return exitFailed
+	}
 	return exitCode(res)
 }
 
@@ -132,26 +134,26 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs := flag.NewFlagSet("netsniff", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	fs.BoolVar(&cfg.json, "json", false, "emit machine-readable JSON instead of text")
+	fs.BoolVar(&cfg.json, "json", false, "emit the full machine-readable JSON report")
 	fs.BoolVar(&cfg.colour, "colour", false, "enable ANSI colour (also: -color)")
 	fs.BoolVar(&cfg.colour, "color", false, "alias for -colour")
 	fs.BoolVar(&cfg.evidence, "evidence", false, "show the evidence behind each finding")
 	fs.BoolVar(&cfg.assets, "assets", false, "list every discovered endpoint")
 	fs.BoolVar(&cfg.probes, "probes", false, "probe well-known sensitive paths (louder on the target)")
-	fs.BoolVar(&cfg.subdomains, "subdomains", false, "enumerate subdomains via certificate transparency")
+	fs.BoolVar(&cfg.subdomains, "subdomains", true, "discover subdomains via crt.sh and verify their DNS")
 	fs.BoolVar(&cfg.insecure, "insecure", false, "skip TLS verification but still report the failure")
 	fs.DurationVar(&cfg.timeout, "timeout", 60*time.Second, "overall scan deadline")
 	fs.IntVar(&cfg.concurrency, "concurrency", 8, "maximum simultaneous requests")
 	fs.IntVar(&cfg.maxPages, "max-pages", 50, "maximum discovered endpoints to fetch")
 	fs.StringVar(&cfg.userAgent, "user-agent", "", "override the default User-Agent")
 
-	minSev := fs.String("min-severity", "info", "hide findings below this severity: info, low, medium, high, critical")
+	minSev := fs.String("min-severity", "info", "filter text findings below this severity: info, low, medium, high, critical")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "netsniff %s - reconnaissance for a single URL\n\n", version)
 		fmt.Fprintf(stderr, "usage:\n  netsniff [flags] <url>\n\n")
 		fmt.Fprintf(stderr, "examples:\n")
 		fmt.Fprintf(stderr, "  netsniff https://example.com\n")
-		fmt.Fprintf(stderr, "  netsniff -subdomains -probes -assets https://example.com\n")
+		fmt.Fprintf(stderr, "  netsniff -assets https://example.com\n")
 		fmt.Fprintf(stderr, "  netsniff -json https://example.com > report.json\n\n")
 		fmt.Fprintf(stderr, "flags:\n")
 		fs.PrintDefaults()
@@ -224,23 +226,14 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint) (*engine.Resul
 		},
 	})
 
-	res, err := eng.Scan(ctx, target)
-	if err != nil {
-		return nil, err
-	}
-
-	// DNS and enumeration must never block the HTTP result from being
-	// reported, and their failures are recorded as errors on the result
-	// rather than discarding a successful scan.
-	//
 	// Workers return their data instead of writing into res: Result and its
 	// Graph are not safe for concurrent mutation, so a shared write here would
 	// be a data race. All merging happens on this goroutine after the wait.
 	var (
 		wg         sync.WaitGroup
 		dnsResult  *engine.Result
-		subdomains []asset.Host
-		subErrs    []string
+		subdomains *enumerate.Result
+		subErr     error
 	)
 
 	wg.Add(1)
@@ -253,22 +246,35 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint) (*engine.Resul
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			subdomains, subErrs = findSubdomains(ctx, target.Hostname())
+			subdomains, subErr = enumerate.New(nil, nil, enumerate.Options{}).Find(ctx, target.Hostname())
 		}()
 	}
 
+	res, err := eng.Scan(ctx, target)
 	wg.Wait()
+	if err != nil {
+		res = &engine.Result{Target: target, Graph: asset.NewGraph(), Findings: finding.NewSet(), Failed: 1, Errors: []string{err.Error()}}
+		res.Graph.AddEndpoint(target)
+	}
 
 	// Single-threaded merge: no lock needed because every worker has finished.
 	if dnsResult != nil {
 		merge(res, dnsResult)
 	}
-	for _, h := range subdomains {
-		res.Graph.AddHost(h)
+	if subdomains != nil {
+		for _, host := range subdomains.Hosts {
+			res.Graph.AddHost(host)
+		}
+		res.Subdomains = &engine.SubdomainInventory{
+			Domain: subdomains.Apex, Discovered: subdomains.Discovered, Resolved: len(subdomains.Hosts),
+			Unresolved: subdomains.Unresolved, Unknown: subdomains.Unknown,
+			Unchecked: subdomains.Unchecked,
+		}
 	}
-	res.Errors = append(res.Errors, subErrs...)
-
-	return res, nil
+	if subErr != nil {
+		res.Errors = append(res.Errors, fmt.Sprintf("subdomains: %v", subErr))
+	}
+	return res, err
 }
 
 // merge folds a host-level result into the main one.
@@ -297,15 +303,12 @@ func resolveHost(ctx context.Context, eng *engine.Engine, target asset.Endpoint)
 	}
 
 	host, err := resolve.New().Resolve(ctx, target.Hostname())
+	out.Host = host
 	if err != nil {
 		// A host that answers HTTP but not DNS is unusual enough to mention;
 		// it usually means a proxy or a split-horizon resolver.
 		out.Errors = append(out.Errors, fmt.Sprintf("dns: %v", err))
-		return out
 	}
-
-	out.Host = host
-	out.Graph.AddHost(host)
 
 	// Host detectors judge DNS facts (missing SPF, dangling CNAME).
 	eng.ScanHost(host, out)
@@ -313,50 +316,10 @@ func resolveHost(ctx context.Context, eng *engine.Engine, target asset.Endpoint)
 	return out
 }
 
-// findSubdomains enumerates subdomains of apex, returning data rather than
-// mutating shared state.
-func findSubdomains(ctx context.Context, apex string) ([]asset.Host, []string) {
-	out, err := enumerate.New(nil, nil, enumerate.Options{}).Find(ctx, apex)
-
-	var errs []string
-	if err != nil {
-		errs = append(errs, fmt.Sprintf("subdomains: %v", err))
-	}
-	if out == nil {
-		return nil, errs
-	}
-
-	return out.Hosts, errs
-}
-
-// isApexCandidate reports whether host is worth enumerating.
-//
-// Enumeration is skipped for a bare IP or a single-label host: querying CT for
-// "localhost" or "10.0.0.1" wastes a request and returns nothing.
+// isApexCandidate skips IP literals and local single-label names.
 func isApexCandidate(host string) bool {
-	if host == "" {
-		return false
-	}
-	if strings.Contains(host, "://") {
-		return false
-	}
-	// A bare IPv4/IPv6 literal has no dots-as-labels to enumerate.
-	if _, err := url.Parse("http://" + host); err != nil {
-		return false
-	}
-	if strings.Count(host, ".") < 1 {
-		return false
-	}
-	for _, r := range host {
-		switch {
-		case r >= '0' && r <= '9', r == '.', r == ':':
-			continue
-		default:
-			return true
-		}
-	}
-	// Purely numeric and dots: an address, not a name.
-	return false
+	_, err := netip.ParseAddr(host)
+	return err != nil && strings.Contains(strings.TrimSuffix(host, "."), ".")
 }
 
 // exitCode maps findings to a process status so scripts can gate on the scan.
