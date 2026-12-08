@@ -53,7 +53,8 @@ func (r *Writer) Overview(res *engine.Result) error {
 	fmt.Fprintf(buffer, "\n  %s  %s  %s\n\n", r.colour(ansiBold+ansiCyan, "netsniff"),
 		r.colour(ansiDim, "/"), displayLine(res.Target.String(), 58))
 	view.serverBox(res)
-	view.overviewInventory(res)
+	view.overviewEndpoints(res)
+	view.overviewSubdomains(res)
 	fmt.Fprintf(buffer, "\n  %s  %s\n", r.colour(ansiBold, "coverage"),
 		r.colour(ansiDim, fmt.Sprintf("%d endpoints · %d fetched · %d failed · %d skipped",
 			res.Graph.EndpointCount(), res.Fetched, res.Failed, res.Skipped)))

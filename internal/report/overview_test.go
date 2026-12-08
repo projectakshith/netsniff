@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -15,11 +16,12 @@ import (
 
 func TestOverviewPrioritizesServerAPIsAndSubdomains(t *testing.T) {
 	host := asset.Host{Name: "example.com", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")}}
-	res := &engine.Result{Host: host, Graph: asset.NewGraph(), Findings: finding.NewSet(),
+	target := asset.Endpoint{Scheme: asset.HTTPS, Host: host.Name, Path: "/", URL: &url.URL{Scheme: "https", Host: host.Name, Path: "/"}}
+	res := &engine.Result{Target: target, Host: host, Graph: asset.NewGraph(), Findings: finding.NewSet(),
 		Subdomains: &engine.SubdomainInventory{Domain: host.Name, Discovered: 2, Resolved: 1},
 		Page:       &asset.Snapshot{Response: &asset.Response{Status: 200, Headers: http.Header{"Server": {"fixture"}}}},
 		Observations: []engine.Observation{
-			{RequestedURL: "https://example.com/api/items", Status: 200, ContentType: "application/json"},
+			{RequestedURL: "https://example.com/api/items", Status: 200, ElapsedMS: 17, ContentType: "application/json"},
 			{RequestedURL: "https://example.com/docs/reference/api", Status: 200, ContentType: "text/html"},
 			{RequestedURL: "https://example.com/manifest.json", Status: 200, ContentType: "application/json"},
 			{RequestedURL: "https://example.com/style.css", Status: 200, ContentType: "text/css"},
@@ -38,12 +40,13 @@ func TestOverviewPrioritizesServerAPIsAndSubdomains(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := output.String()
-	for _, expected := range []string{"╭", "server", "via   fixture", "api candidates  1", "/api/items", "docs · 1", "/docs/reference/api", "Missing CSP (3 observations)", "subdomains  1 resolved / 2 discovered", "app.example.com"} {
+	for _, expected := range []string{"╭", "server", "via   fixture", "1 api candidates · 1 docs", "route", "type", "status", "time", "17 ms", "/api/items", "/docs/reference/api", "style.css", "dns address", "Missing CSP (3 observations)", "subdomains  1 resolved / 2 discovered", "app.example.com"} {
 		if !strings.Contains(got, expected) {
 			t.Errorf("missing %q in %s", expected, got)
 		}
 	}
-	if strings.Contains(got, "style.css") || strings.Contains(got, "manifest.json") || strings.Count(got, "Missing CSP") != 1 {
+	if strings.Index(got, "/api/items") > strings.Index(got, "/docs/reference/api") ||
+		strings.Index(got, "/docs/reference/api") > strings.Index(got, "style.css") || strings.Count(got, "Missing CSP") != 1 {
 		t.Fatal(got)
 	}
 	output.Reset()

@@ -45,27 +45,67 @@ func (r *Writer) serverBox(res *engine.Result) {
 	fmt.Fprintf(r.w, "  %s\n", r.colour(ansiDim, "╰"+strings.Repeat("─", left+right+4)+"╯"))
 }
 
-func (r *Writer) overviewInventory(res *engine.Result) {
-	const preview = 3
+func (r *Writer) overviewEndpoints(res *engine.Result) {
 	apis, docs := apiInventory(res)
-	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "api candidates"), r.colour(ansiDim, fmt.Sprint(len(apis))))
-	if len(apis) == 0 {
-		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, "none observed"))
+	type row struct {
+		kind string
+		data engine.Observation
 	}
-	for _, entry := range apis[:min(preview, len(apis))] {
-		status := entry.Outcome
-		if entry.Status > 0 {
-			status = fmt.Sprint(entry.Status)
+	var rows []row
+	seen := make(map[string]bool)
+	for _, group := range []struct {
+		label string
+		limit int
+		items []engine.Observation
+	}{{"api", 3, apis}, {"docs", 1, docs}} {
+		for i, item := range group.items {
+			seen[item.RequestedURL] = true
+			if i < group.limit {
+				rows = append(rows, row{group.label, item})
+			}
 		}
-		fmt.Fprintf(r.w, "    %-40s %s\n", displayLine(overviewURL(res, entry.RequestedURL), 40), status)
 	}
-	if len(docs) > 0 {
-		fmt.Fprintf(r.w, "    %-40s %s\n", displayLine(overviewURL(res, docs[0].RequestedURL), 40),
-			r.colour(ansiDim, fmt.Sprintf("docs · %d", len(docs))))
+	others := append([]engine.Observation(nil), res.Observations...)
+	sort.SliceStable(others, func(i, j int) bool {
+		a, b := others[i], others[j]
+		if aFetched, bFetched := a.Status != 0, b.Status != 0; aFetched != bFetched {
+			return aFetched
+		}
+		return a.RequestedURL < b.RequestedURL
+	})
+	for _, item := range others {
+		if seen[item.RequestedURL] || item.RequestedURL == res.Target.String() {
+			continue
+		}
+		seen[item.RequestedURL] = true
+		if len(rows) < 6 {
+			rows = append(rows, row{"other", item})
+		}
 	}
-	if more := len(apis) - preview; more > 0 {
-		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, fmt.Sprintf("+%d more in endpoints", more)))
+	fmt.Fprintf(r.w, "\n  %s  %s\n", r.colour(ansiBold, "endpoints"),
+		r.colour(ansiDim, fmt.Sprintf("%d api candidates · %d docs", len(apis), len(docs))))
+	if len(rows) == 0 {
+		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, "no additional endpoints observed"))
+		return
 	}
+	header := fmt.Sprintf("    %-36s %-6s %-10s %s", "route", "type", "status", "time")
+	fmt.Fprintln(r.w, r.colour(ansiDim, header))
+	for _, entry := range rows {
+		status, elapsed := entry.data.Outcome, "—"
+		if entry.data.Status > 0 {
+			status = fmt.Sprint(entry.data.Status)
+			elapsed = fmt.Sprintf("%d ms", entry.data.ElapsedMS)
+		}
+		fmt.Fprintf(r.w, "    %-36s %-6s %-10s %s\n",
+			displayLine(overviewURL(res, entry.data.RequestedURL), 36), entry.kind, status, elapsed)
+	}
+	if remaining := len(seen) - len(rows); remaining > 0 {
+		fmt.Fprintf(r.w, "    %s\n", r.colour(ansiDim, fmt.Sprintf("+%d more in endpoints", remaining)))
+	}
+}
+
+func (r *Writer) overviewSubdomains(res *engine.Result) {
+	const preview = 3
 	sub := res.Subdomains
 	if sub == nil {
 		return
@@ -84,6 +124,9 @@ func (r *Writer) overviewInventory(res *engine.Result) {
 			if rest := len(host.IPs) - 1; rest > 0 {
 				status += fmt.Sprintf(" +%d", rest)
 			}
+		}
+		if shown == 0 {
+			fmt.Fprintln(r.w, r.colour(ansiDim, fmt.Sprintf("    %-40s %s", "hostname", "dns address")))
 		}
 		fmt.Fprintf(r.w, "    %-40s %s\n", displayLine(host.Name, 40), status)
 		shown++
