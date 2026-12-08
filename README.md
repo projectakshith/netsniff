@@ -1,43 +1,86 @@
 # netsniff
 
-netsniff inventories a web target, shows security observations with evidence, and lets you compare what changed between runs.
+**Give it a URL. See what the internet sees.**
 
-## Run a scan
+netsniff is a Go CLI for web reconnaissance and security review. Start with one URL and get an inventory of DNS records, subdomains, routes, and static files, plus security observations with evidence. Scan results are saved as JSON so you can compare two runs or inspect the response files later.
 
-```sh
-go run ./cmd/netsniff https://example.com
-go run ./cmd/netsniff -json https://example.com > current.json
-```
-
-The terminal shows the target HTTP result and each completed stage as soon as they are ready, while other stages continue. The overview leads with a server details box, API candidates, and a subdomain preview. It also shows coverage and up to three findings of medium severity or higher. API candidates come from observed paths and response content types. The overview separates these from other routes. Static resources are counted in the overview and listed under `[7] assets`. Press Enter to finish or choose a section to open its details. Use `-interactive=false -assets -evidence` for expanded text without prompts. The scan queries public certificate indexes by default and verifies discovered names with DNS. Use `-subdomains=false` to skip those indexes. Discovered subdomains are DNS inventory. HTTP observations cover the target and its selected endpoints.
-
-Pass `-subfinder` to try an installed Subfinder when certificate discovery is incomplete. Once crt.sh fails, Cert Spotter and Subfinder run in parallel. Subfinder uses your existing provider configuration and excludes crt.sh and Cert Spotter. Findings from each successful source are merged and checked with DNS.
-
-Each scan saves a private `report.json` under `./netsniff-runs/<host>/<run>/`. The CLI prints the path in text mode. Pass `-out-dir` to choose a different root or `-save=false` to skip saving. The report includes findings and evidence, DNS records, discovery provenance, stage timings, and an outcome for every selected or skipped HTTP endpoint. Fetched results include status, timing, TLS, redirects, and a SHA-256 digest of the captured body bytes. Add `-save-raw` to store captured response headers and body bytes in a `responses/` subfolder linked by `raw_file`, relative to the saved report. Each response metadata file points to a sibling body file with a content-type extension such as `.html`, `.js`, or `.png`. Unknown or encoded content uses `.bin`. Files contain the bytes retained by the scanner, and the metadata records whether the body was truncated. Raw archives may contain sensitive data. Inspect failed and skipped counts before treating a report as complete. The report can contain target URLs and site metadata, so review it before sharing.
-
-## Compare two runs
+## quick start
 
 ```sh
-go run ./cmd/netsniff compare previous.json current.json
+go build -o ./bin/netsniff ./cmd/netsniff
+./bin/netsniff https://example.com
 ```
 
-Use reports for the same target. The comparison shows added and previously observed hosts, endpoints, and findings, plus changes in DNS, the target page's status, and TLS metadata. A missing observation is not proof of remediation.
-
-## Inspect a browser capture
-
-Export a HAR from a browser session you control, then run:
+Use a Go toolchain compatible with [go.mod](go.mod). The CLI shows the target's HTTP status, DNS results, and crawl totals as they become ready. The overview puts server details, API candidates, routes, and subdomains up front. Enter a section number to expand its table or press Enter to finish. Static files have a separate view under `[7] assets`.
 
 ```sh
-go run ./cmd/netsniff har session.har > browser-inventory.json
+./bin/netsniff -subfinder -save-raw https://example.com
+./bin/netsniff -json -save=false https://example.com > current.json
 ```
 
-This runs offline and summarizes hosts, methods, status counts, content types, and slow routes. It leaves out URL credentials, query strings, fragments, cookies, headers, and bodies. Route paths and content types still appear and may contain sensitive data.
+| option | effect |
+|---|---|
+| `-subfinder` | Use an installed Subfinder and its configured sources if crt.sh fails. |
+| `-save-raw` | Write captured response headers and bodies alongside the report. |
+| `-out-dir <dir>` | Choose where scans are saved. The default is `./netsniff-runs`. |
+| `-concurrency <n>` | Cap simultaneous follow-up requests. The default is 8. |
+| `-max-pages <n>` | Cap fetched endpoints discovered from the target page. The default is 50. |
+| `-interactive=false -assets -evidence` | Print expanded text without prompting for a section. |
 
+## what a scan covers
 
-To read a directory recursively and include every field present in the exports:
+- **HTTP and TLS.** The target and selected same-host links yield status codes, timings, redirects, certificate details, and response metadata. A bounded worker pool fetches follow-up URLs. Each response is shared by all applicable detectors.
+- **DNS and subdomains.** Target DNS and public certificate-log discovery run alongside HTTP. Netsniff checks discovered names for DNS addresses. Hostname discovery and HTTP coverage are reported separately.
+- **API candidates.** The CLI identifies likely API routes from observed paths and content types, with separate tables for API documentation, other routes, and static assets. A HAR export can add browser-observed routes for a separate offline review.
+- **Security observations.** Checks cover HTTP headers, cookies, CORS, TLS, DNS policy, and other signals found in captured responses. Findings include severity, confidence, and the evidence that triggered them.
+
+Discovery starts with crt.sh. If it fails, Cert Spotter and the optional Subfinder fallback run in parallel. Subfinder excludes those two certificate services and uses the other sources in your Subfinder configuration. A provider can return several pages of names before rate-limiting the next page. Netsniff keeps those names and marks discovery as partial. When providers return no results because of errors, the CLI shows discovery as unavailable. Use `-subdomains=false` to skip public certificate discovery.
+
+## saved runs
+
+```text
+netsniff-runs/
+  <hostname>/
+    <timestamp>-<run-id>/
+      report.json
+      responses/    # with -save-raw
+```
+
+The report includes provider outcomes, stage timings, and an entry for each observed HTTP endpoint with its fetched, failed, or skipped status. For fetched responses it records the body size and SHA-256 of the captured bytes. With `-save-raw`, the `raw_file` field links to a metadata file under `responses/`. That file points to a sibling body file such as `.html`, `.js`, or `.png` and records whether the capture was truncated. Keep raw archives private if they contain credentials or other sensitive data.
+
+Compare two JSON reports for the same target:
 
 ```sh
-go run ./cmd/netsniff har -details ./captures > sessions.json
+./bin/netsniff compare previous.json current.json
 ```
 
-Detailed mode includes the original session data, including headers, cookies, bodies, page timings, and browser-specific fields when present. Keep that output private. Omit `-details` to get summaries for each file. Directory results keep each capture separate and identify any files that failed to parse.
+The diff shows changes in hosts, routes, findings, DNS, HTTP status, and TLS. A finding missing from a later scan is labeled *no longer observed*. Review coverage before deciding whether it was fixed.
+
+## browser captures
+
+Export a HAR from a browser session you control. Netsniff reads it offline and summarizes hosts, HTTP methods, status counts, content types, and slow routes.
+
+```sh
+./bin/netsniff har session.har > browser-inventory.json
+./bin/netsniff har -details ./captures > sessions.json
+```
+
+A directory is scanned recursively for `.har` files, with results and parse failures recorded per file. Summary mode omits headers, cookies, bodies, URL credentials, and query strings. Detailed mode preserves the original session fields and may contain sensitive data.
+
+## live verification
+
+These were live terminal runs with Subfinder fallback and raw capture enabled, four HTTP workers, and a limit of eight follow-up endpoints. Times are from CLI launch to the moment each result appeared.
+
+| target | DNS shown | target HTTP shown | crawl finished | discovery finished |
+|---|---:|---:|---:|---:|
+| `go.dev` | 0.53 s | 1.20 s | 5.13 s | 19.52 s |
+| `kubernetes.io` | 0.53 s | 0.65 s | 0.88 s | 19.55 s |
+
+Both crawls fetched nine responses with zero fetch failures. Kubernetes kept 41 names and resolved all 41 even though discovery was partial. On that go.dev run the discovery providers returned no usable names. The time difference shows why the CLI publishes ready results before the final report.
+
+Earlier live runs also exposed two bugs now covered by regression tests. Kubernetes went from one endpoint to 66 discovered after the scanner learned to parse unquoted HTML links. The Python.org scan now displays the blocked redirect destination, `https://www.python.org/`. Saved response files were checked against their recorded hashes.
+
+```sh
+go test -race ./...
+go vet ./...
+```
