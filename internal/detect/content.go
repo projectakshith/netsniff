@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"bytes"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/projectakshith/netsniff/internal/asset"
 	"github.com/projectakshith/netsniff/internal/finding"
+	"golang.org/x/net/html"
 )
 
 // ContentDetector mines the fetched body for two different things:
@@ -184,12 +186,8 @@ func redact(s string) string {
 	return s[:keep] + strings.Repeat("*", 8) + s[len(s)-keep:]
 }
 
-var (
-	// Href/src/action attributes, plus bare quoted paths.
-	attrPattern = regexp.MustCompile(`(?i)(?:^|[\s<])(?:href|src|action|data-url|data-api)\s*=\s*["']([^"'>]+)["']`)
-	// Absolute and relative URLs appearing in scripts or JSON.
-	urlPattern = regexp.MustCompile(`(?i)["'](/(?:api|v\d|graphql|rest|internal|admin)[^"'\s<>]*)["']`)
-)
+// Quoted API paths can also occur in inline scripts or JSON.
+var urlPattern = regexp.MustCompile(`(?i)["'](/(?:api|v\d|graphql|rest|internal|admin)[^"'\s<>]*)["']`)
 
 // ExtractEndpoints returns endpoints discovered in the body, resolved against
 // the snapshot's endpoint and filtered to the same host.
@@ -232,7 +230,7 @@ func ExtractEndpoints(snap *asset.Snapshot, max int) []asset.Endpoint {
 
 		// Same-host only: following off-host links turns one target into a
 		// crawl of the internet, and it is out of scope for a per-target scan.
-		if abs.Host != base.Host {
+		if !strings.EqualFold(abs.Host, base.Host) || abs.User != nil {
 			return
 		}
 		if abs.Scheme != "http" && abs.Scheme != "https" {
@@ -252,11 +250,35 @@ func ExtractEndpoints(snap *asset.Snapshot, max int) []asset.Endpoint {
 		out = append(out, ep)
 	}
 
-	for _, m := range attrPattern.FindAllStringSubmatch(string(resp.Body), -1) {
-		consider(m[1])
+	tokenizer := html.NewTokenizer(bytes.NewReader(resp.Body))
+	for max <= 0 || len(out) < max {
+		kind := tokenizer.Next()
+		if kind == html.ErrorToken {
+			break
+		}
+		if kind != html.StartTagToken && kind != html.SelfClosingTagToken {
+			continue
+		}
+		tag, more := tokenizer.TagName()
+		if string(tag) == "base" {
+			continue
+		}
+		for more {
+			var key, value []byte
+			key, value, more = tokenizer.TagAttr()
+			switch string(key) {
+			case "href", "src", "action", "data-url", "data-api":
+				consider(string(value))
+			}
+		}
 	}
-	for _, m := range urlPattern.FindAllStringSubmatch(string(resp.Body), -1) {
-		consider(m[1])
+	if max <= 0 || len(out) < max {
+		for _, m := range urlPattern.FindAllStringSubmatch(string(resp.Body), -1) {
+			consider(m[1])
+			if max > 0 && len(out) == max {
+				break
+			}
+		}
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })

@@ -508,6 +508,18 @@ func TestExtractEndpointsSkipsMetadataAndUnrelatedAttributes(t *testing.T) {
 	}
 }
 
+func TestExtractEndpointsHandlesUnquotedHTMLLinks(t *testing.T) {
+	body := `<!-- <a href=/ignored>comment</a> -->
+		<a href=/docs/>Docs</a><script src=/bundle.js></script>
+		<a href=/search?q=one&amp;page=2>Search</a>`
+	snap := harness(t, "https://example.com/", 200, nil, body)
+	got := ExtractEndpoints(snap, 0)
+	if len(got) != 3 || got[0].Path != "/bundle.js" || got[1].Path != "/docs/" ||
+		got[2].URL.RawQuery != "q=one&page=2" {
+		t.Fatalf("unexpected endpoints: %v", got)
+	}
+}
+
 func TestExtractEndpointsRespectsMax(t *testing.T) {
 	body := `<a href="/a">a</a><a href="/b">b</a><a href="/c">c</a>`
 	snap := harness(t, "https://example.com/", 200, nil, body)
