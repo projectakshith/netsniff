@@ -1,8 +1,10 @@
 # netsniff
 
-## recon a site’s exposed surface from one URL
+## fast recon of a site’s exposed surface from one URL
 
-netsniff is a Go CLI for web reconnaissance and security review. Start with one URL and get an inventory of DNS records, subdomains, routes, and static files, plus security observations with evidence. Scan results are saved as JSON so you can compare two runs or inspect the response files later.
+netsniff is a Go CLI that runs HTTP, DNS, and subdomain discovery in parallel. It shows results as each stage finishes, so you can see HTTP and DNS results while discovery is still running. Each scan saves an inventory of hosts, routes, and static files, plus evidence-backed security observations, in a JSON report you can compare across runs.
+
+In [live tests](#live-verification), DNS results appeared in about half a second and the first HTTP result appeared within 1.2 seconds.
 
 ## quick start
 
