@@ -66,6 +66,7 @@ func (o Options) withDefaults() Options {
 
 // SubdomainInventory summarizes certificate discovery and DNS verification.
 type SubdomainInventory struct {
+	Sources      []string `json:"sources,omitempty"`
 	CoverageNote string   `json:"coverage_note,omitempty"`
 	Domain       string   `json:"domain"`
 	Discovered   int      `json:"discovered"`
@@ -81,13 +82,14 @@ type SubdomainInventory struct {
 // endpoint is not a vulnerability, and collapsing the two is the single most
 // common confusion in recon tooling.
 type Result struct {
-	Subdomains *SubdomainInventory
-	Skipped    int
-	Target     asset.Endpoint
-	Host       asset.Host
-	Page       *asset.Snapshot // the initially requested page
-	Graph      *asset.Graph
-	Findings   *finding.Set
+	StageElapsedMS map[string]int64
+	Subdomains     *SubdomainInventory
+	Skipped        int
+	Target         asset.Endpoint
+	Host           asset.Host
+	Page           *asset.Snapshot // the initially requested page
+	Graph          *asset.Graph
+	Findings       *finding.Set
 
 	// Fetched counts responses successfully retrieved.
 	Fetched int

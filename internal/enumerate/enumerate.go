@@ -83,6 +83,7 @@ type Result struct {
 	// Apex is the domain that was enumerated.
 	Apex         string
 	CoverageNote string
+	Sources      []string
 	// Hosts are verified, resolving subdomains, sorted by name.
 	Hosts []asset.Host
 	// Unresolved are names that were discovered but do not currently resolve.
@@ -108,10 +109,19 @@ func (f *Finder) Find(ctx context.Context, apex string) (*Result, error) {
 	}
 
 	names, err := f.source.Names(ctx, apex)
+	switch f.source.(type) {
+	case fallbackSource, CertificateTransparency:
+		res.Sources = []string{"crt.sh"}
+	case CertSpotter:
+		res.Sources = []string{"Cert Spotter"}
+	}
 	var notice fallbackNotice
 	if errors.As(err, &notice) {
 		res.CoverageNote = notice.Error()
+		res.Sources = []string{"Cert Spotter"}
 		err = nil
+	} else if _, fallback := f.source.(fallbackSource); fallback && err != nil && len(names) > 0 {
+		res.Sources = []string{"crt.sh", "Cert Spotter"}
 	}
 	if err != nil && len(names) == 0 {
 		return res, err

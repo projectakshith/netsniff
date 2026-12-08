@@ -250,6 +250,8 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 		dnsResult  *engine.Result
 		subdomains *enumerate.Result
 		subErr     error
+		dnsElapsed time.Duration
+		ctElapsed  time.Duration
 	)
 
 	progress.start(httpStage)
@@ -257,7 +259,9 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		started := time.Now()
 		dnsResult = resolveHost(ctx, eng, target)
+		dnsElapsed = time.Since(started)
 		status := "OK"
 		if len(dnsResult.Errors) > 0 {
 			status = "WARN"
@@ -271,7 +275,9 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			started := time.Now()
 			subdomains, subErr = enumerate.New(nil, nil, enumerate.Options{}).Find(ctx, target.Hostname())
+			ctElapsed = time.Since(started)
 			status := "OK"
 			if subErr != nil || subdomains.CoverageNote != "" || len(subdomains.Unknown)+len(subdomains.Unchecked) > 0 {
 				status = "WARN"
@@ -281,7 +287,9 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 		}()
 	}
 
+	httpStarted := time.Now()
 	res, err := eng.Scan(ctx, target)
+	httpElapsed := time.Since(httpStarted)
 	if err != nil {
 		progress.finish(httpStage, "FAIL", "target could not be fetched")
 	} else {
@@ -298,16 +306,19 @@ func scan(ctx context.Context, cfg config, target asset.Endpoint, progress *scan
 		res.Graph.AddEndpoint(target)
 	}
 
+	res.StageElapsedMS = map[string]int64{"http": httpElapsed.Milliseconds(), "dns": dnsElapsed.Milliseconds()}
+
 	// Single-threaded merge: no lock needed because every worker has finished.
 	if dnsResult != nil {
 		merge(res, dnsResult)
 	}
 	if subdomains != nil {
+		res.StageElapsedMS["subdomains"] = ctElapsed.Milliseconds()
 		for _, host := range subdomains.Hosts {
 			res.Graph.AddHost(host)
 		}
 		res.Subdomains = &engine.SubdomainInventory{
-			CoverageNote: subdomains.CoverageNote, Domain: subdomains.Apex, Discovered: subdomains.Discovered, Resolved: len(subdomains.Hosts),
+			Sources: subdomains.Sources, CoverageNote: subdomains.CoverageNote, Domain: subdomains.Apex, Discovered: subdomains.Discovered, Resolved: len(subdomains.Hosts),
 			Unresolved: subdomains.Unresolved, Unknown: subdomains.Unknown,
 			Unchecked: subdomains.Unchecked,
 		}

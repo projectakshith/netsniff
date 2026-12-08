@@ -197,6 +197,9 @@ func (r *Writer) assets(res *engine.Result) {
 	if subdomains := res.Subdomains; subdomains != nil {
 		fmt.Fprintf(r.w, "subdomains %d discovered, %d resolved, %d unresolved, %d lookup errors, %d unchecked\n",
 			subdomains.Discovered, subdomains.Resolved, len(subdomains.Unresolved), len(subdomains.Unknown), len(subdomains.Unchecked))
+		if len(subdomains.Sources) > 0 {
+			fmt.Fprintf(r.w, "  sources %s\n", strings.Join(subdomains.Sources, ", "))
+		}
 		if subdomains.CoverageNote != "" {
 			fmt.Fprintf(r.w, "  %s\n", subdomains.CoverageNote)
 		}
@@ -274,17 +277,18 @@ type responseSummary struct {
 }
 
 type jsonReport struct {
-	SchemaVersion int                        `json:"schema_version"`
-	Target        string                     `json:"target"`
-	Page          *responseSummary           `json:"page,omitempty"`
-	Hosts         []asset.Host               `json:"hosts"`
-	Endpoints     []string                   `json:"endpoints"`
-	Findings      []finding.Finding          `json:"findings"`
-	Subdomains    *engine.SubdomainInventory `json:"subdomains,omitempty"`
-	Fetched       int                        `json:"fetched"`
-	Failed        int                        `json:"failed"`
-	Skipped       int                        `json:"skipped"`
-	Errors        []string                   `json:"errors"`
+	StageElapsedMS map[string]int64           `json:"stage_elapsed_ms,omitempty"`
+	SchemaVersion  int                        `json:"schema_version"`
+	Target         string                     `json:"target"`
+	Page           *responseSummary           `json:"page,omitempty"`
+	Hosts          []asset.Host               `json:"hosts"`
+	Endpoints      []string                   `json:"endpoints"`
+	Findings       []finding.Finding          `json:"findings"`
+	Subdomains     *engine.SubdomainInventory `json:"subdomains,omitempty"`
+	Fetched        int                        `json:"fetched"`
+	Failed         int                        `json:"failed"`
+	Skipped        int                        `json:"skipped"`
+	Errors         []string                   `json:"errors"`
 }
 
 // JSON renders a versioned report without exposing in-memory snapshots.
@@ -293,7 +297,8 @@ func JSON(w io.Writer, res *engine.Result) error {
 		return fmt.Errorf("report: nil result")
 	}
 	out := jsonReport{
-		SchemaVersion: 1, Target: res.Target.String(), Subdomains: res.Subdomains,
+		StageElapsedMS: res.StageElapsedMS,
+		SchemaVersion:  1, Target: res.Target.String(), Subdomains: res.Subdomains,
 		Hosts: []asset.Host{}, Endpoints: []string{}, Findings: []finding.Finding{},
 		Fetched: res.Fetched, Failed: res.Failed, Skipped: res.Skipped,
 		Errors: append([]string{}, res.Errors...),
