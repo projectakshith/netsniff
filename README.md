@@ -48,7 +48,7 @@ netsniff-runs/
 
 The report includes provider outcomes, stage timings, and an entry for each observed HTTP endpoint with its fetched, failed, or skipped status. For fetched responses it records the body size and SHA-256 of the captured bytes. With `-save-raw`, the `raw_file` field links to a metadata file under `responses/`. That file points to a sibling body file such as `.html`, `.js`, or `.png` and records whether the capture was truncated. Keep raw archives private if they contain credentials or other sensitive data.
 
-Compare two JSON reports for the same target:
+Use `compare` with two JSON reports for the same target.
 
 ```sh
 ./bin/netsniff compare previous.json current.json
