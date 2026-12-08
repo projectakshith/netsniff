@@ -68,15 +68,15 @@ func (e Endpoint) String() string {
 // resource for recon purposes, and including it would let a single page
 // generate thousands of "distinct" endpoints from its own links.
 func (e Endpoint) Key() string {
-	return strings.ToLower(string(e.Scheme) + "://" + e.Host + e.Path)
+	return string(e.Scheme) + "://" + strings.ToLower(e.Host) + e.Path
 }
 
 // Hostname returns the host without any port.
 func (e Endpoint) Hostname() string {
-	if h, _, ok := strings.Cut(e.Host, ":"); ok {
-		return h
+	if e.URL != nil {
+		return e.URL.Hostname()
 	}
-	return e.Host
+	return (&url.URL{Host: e.Host}).Hostname()
 }
 
 // TLSInfo records what the TLS handshake revealed.
@@ -132,14 +132,16 @@ func (t TLSInfo) DaysLeft(now time.Time) int {
 // Exactly one request is made per endpoint and every detector reads this
 // value, so adding a detector costs no additional network traffic.
 type Response struct {
-	Fetched   time.Time
-	Status    int
-	Headers   http.Header
-	Body      []byte
-	Truncated bool
-	Duration  time.Duration
-	Chain     []string
-	TLS       *TLSInfo
+	Endpoint        Endpoint
+	Fetched         time.Time
+	Status          int
+	Headers         http.Header
+	Body            []byte
+	Truncated       bool
+	RedirectBlocked bool
+	Duration        time.Duration
+	Chain           []string
+	TLS             *TLSInfo
 }
 
 // Header returns the first value of key, or "" when absent.

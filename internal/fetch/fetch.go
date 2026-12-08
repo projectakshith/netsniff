@@ -15,7 +15,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"time"
@@ -136,24 +135,19 @@ func (c *Client) Get(ctx context.Context, ep asset.Endpoint) (*asset.Response, e
 	// string-matching detectors unless we also decompress it correctly.
 	req.Header.Set("Accept-Encoding", "identity")
 
-	var (
-		chain    []string
-		tlsState *tls.ConnectionState
-	)
-
-	// httptrace observes the negotiated TLS state without a second connection.
-	trace := &httptrace.ClientTrace{
-		TLSHandshakeDone: func(state tls.ConnectionState, _ error) {
-			s := state
-			tlsState = &s
-		},
-	}
-	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+	var chain []string
+	var redirectBlocked bool
 
 	// Per-request client clone: shallow copy, sharing the concurrency-safe
 	// Transport, but with its own redirect policy and chain buffer.
 	client := *c.http
-	client.CheckRedirect = func(_ *http.Request, via []*http.Request) error {
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		first := via[0].URL
+		sameHost := strings.EqualFold(first.Hostname(), next.URL.Hostname())
+		if !sameHost || !strings.EqualFold(first.Host, next.URL.Host) || next.URL.User != nil {
+			redirectBlocked = true
+			return http.ErrUseLastResponse
+		}
 		if len(via) >= c.opts.MaxRedirects {
 			return fmt.Errorf("stopped after %d redirects", c.opts.MaxRedirects)
 		}
@@ -164,7 +158,6 @@ func (c *Client) Get(ctx context.Context, ep asset.Endpoint) (*asset.Response, e
 
 	start := time.Now()
 	resp, err := client.Do(req)
-	elapsed := time.Since(start)
 	if err != nil {
 		return nil, fmt.Errorf("fetch %q: %w", target, err)
 	}
@@ -175,22 +168,25 @@ func (c *Client) Get(ctx context.Context, ep asset.Endpoint) (*asset.Response, e
 		return nil, fmt.Errorf("read body of %q: %w", target, err)
 	}
 
+	effective, err := EndpointFromURL(resp.Request.URL)
+	if err != nil {
+		return nil, err
+	}
 	out := &asset.Response{
-		Fetched:   start,
-		Status:    resp.StatusCode,
-		Headers:   resp.Header,
-		Body:      body,
-		Truncated: truncated,
-		Duration:  elapsed,
-		Chain:     chain,
+		Endpoint:        effective,
+		Fetched:         start,
+		Status:          resp.StatusCode,
+		Headers:         resp.Header,
+		Body:            body,
+		Truncated:       truncated,
+		Duration:        time.Since(start),
+		Chain:           chain,
+		RedirectBlocked: redirectBlocked,
 	}
 
-	// resp.TLS is populated by net/http for https; prefer it, and fall back
-	// to the trace-observed state.
+	// TLS belongs to the response that ended the redirect chain.
 	if resp.TLS != nil {
 		out.TLS = tlsInfo(resp.TLS, time.Now())
-	} else if tlsState != nil {
-		out.TLS = tlsInfo(tlsState, time.Now())
 	}
 
 	return out, nil
