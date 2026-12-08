@@ -132,16 +132,17 @@ func (t TLSInfo) DaysLeft(now time.Time) int {
 // Exactly one request is made per endpoint and every detector reads this
 // value, so adding a detector costs no additional network traffic.
 type Response struct {
-	Endpoint        Endpoint
-	Fetched         time.Time
-	Status          int
-	Headers         http.Header
-	Body            []byte
-	Truncated       bool
-	RedirectBlocked bool
-	Duration        time.Duration
-	Chain           []string
-	TLS             *TLSInfo
+	Endpoint            Endpoint
+	Fetched             time.Time
+	Status              int
+	Headers             http.Header
+	Body                []byte
+	Truncated           bool
+	RedirectBlocked     bool
+	RedirectDestination string
+	Duration            time.Duration
+	Chain               []string
+	TLS                 *TLSInfo
 }
 
 // Header returns the first value of key, or "" when absent.

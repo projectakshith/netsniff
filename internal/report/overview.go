@@ -43,6 +43,10 @@ func (r *Writer) serverBox(res *engine.Result) {
 			right, displayLine(row[1], right), r.colour(ansiDim, "│"))
 	}
 	fmt.Fprintf(r.w, "  %s\n", r.colour(ansiDim, "╰"+strings.Repeat("─", left+right+4)+"╯"))
+	if res.Page != nil && res.Page.Response != nil && res.Page.Response.RedirectBlocked {
+		fmt.Fprintf(r.w, "    %s  %s\n", r.colour(ansiYellow, "blocked redirect"),
+			displayLine(res.Page.Response.RedirectDestination, 56))
+	}
 }
 
 type endpointRow struct {

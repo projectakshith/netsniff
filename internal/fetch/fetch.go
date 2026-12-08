@@ -136,7 +136,7 @@ func (c *Client) Get(ctx context.Context, ep asset.Endpoint) (*asset.Response, e
 	req.Header.Set("Accept-Encoding", "identity")
 
 	var chain []string
-	var redirectBlocked bool
+	var redirectDestination string
 
 	// Per-request client clone: shallow copy, sharing the concurrency-safe
 	// Transport, but with its own redirect policy and chain buffer.
@@ -145,7 +145,11 @@ func (c *Client) Get(ctx context.Context, ep asset.Endpoint) (*asset.Response, e
 		first := via[0].URL
 		sameHost := strings.EqualFold(first.Hostname(), next.URL.Hostname())
 		if !sameHost || !strings.EqualFold(first.Host, next.URL.Host) || next.URL.User != nil {
-			redirectBlocked = true
+			destination := *next.URL
+			destination.User = nil
+			destination.RawQuery, destination.Fragment, destination.RawFragment = "", "", ""
+			destination.ForceQuery = false
+			redirectDestination = destination.String()
 			return http.ErrUseLastResponse
 		}
 		if len(via) >= c.opts.MaxRedirects {
@@ -173,15 +177,16 @@ func (c *Client) Get(ctx context.Context, ep asset.Endpoint) (*asset.Response, e
 		return nil, err
 	}
 	out := &asset.Response{
-		Endpoint:        effective,
-		Fetched:         start,
-		Status:          resp.StatusCode,
-		Headers:         resp.Header,
-		Body:            body,
-		Truncated:       truncated,
-		Duration:        time.Since(start),
-		Chain:           chain,
-		RedirectBlocked: redirectBlocked,
+		Endpoint:            effective,
+		Fetched:             start,
+		Status:              resp.StatusCode,
+		Headers:             resp.Header,
+		Body:                body,
+		Truncated:           truncated,
+		Duration:            time.Since(start),
+		Chain:               chain,
+		RedirectBlocked:     redirectDestination != "",
+		RedirectDestination: redirectDestination,
 	}
 
 	// TLS belongs to the response that ended the redirect chain.

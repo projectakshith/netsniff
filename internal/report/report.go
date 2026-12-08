@@ -114,7 +114,7 @@ func (r *Writer) target(res *engine.Result) {
 		rt := res.Page.Response.Duration
 		fmt.Fprintf(r.w, "fetched %s in %s\n", res.Page.Response.Fetched.Format("2006-01-02 15:04:05"), rt.Round(time.Millisecond))
 		if res.Page.Response.RedirectBlocked {
-			fmt.Fprintln(r.w, "note    redirect destination was outside the request scope")
+			fmt.Fprintf(r.w, "note    blocked redirect to %s\n", displayLine(res.Page.Response.RedirectDestination, 78))
 		}
 		if res.Page.Response.Truncated {
 			fmt.Fprintf(r.w, "%s\n", r.colour(ansiYellow, "note    body was truncated at the size limit"))
@@ -267,14 +267,15 @@ func (r *Writer) summary(res *engine.Result) {
 // responseSummary is the observable HTTP metadata safe to include without
 // serializing raw headers or the response body.
 type responseSummary struct {
-	URL             string         `json:"url"`
-	Status          int            `json:"status"`
-	FetchedAt       time.Time      `json:"fetched_at"`
-	ElapsedMS       int64          `json:"elapsed_ms"`
-	Truncated       bool           `json:"body_truncated"`
-	Redirects       []string       `json:"redirects,omitempty"`
-	RedirectBlocked bool           `json:"redirect_blocked,omitempty"`
-	TLS             *asset.TLSInfo `json:"tls,omitempty"`
+	URL                 string         `json:"url"`
+	Status              int            `json:"status"`
+	FetchedAt           time.Time      `json:"fetched_at"`
+	ElapsedMS           int64          `json:"elapsed_ms"`
+	Truncated           bool           `json:"body_truncated"`
+	Redirects           []string       `json:"redirects,omitempty"`
+	RedirectDestination string         `json:"redirect_destination,omitempty"`
+	RedirectBlocked     bool           `json:"redirect_blocked,omitempty"`
+	TLS                 *asset.TLSInfo `json:"tls,omitempty"`
 }
 
 type jsonReport struct {
@@ -338,7 +339,7 @@ func JSON(w io.Writer, res *engine.Result) error {
 		out.Page = &responseSummary{
 			URL: res.Page.Endpoint.String(), Status: response.Status, FetchedAt: response.Fetched,
 			ElapsedMS: response.Duration.Milliseconds(), Truncated: response.Truncated,
-			Redirects: response.Chain, RedirectBlocked: response.RedirectBlocked, TLS: response.TLS,
+			Redirects: response.Chain, RedirectBlocked: response.RedirectBlocked, RedirectDestination: response.RedirectDestination, TLS: response.TLS,
 		}
 	}
 	enc := json.NewEncoder(w)

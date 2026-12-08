@@ -144,6 +144,22 @@ func TestGetRecordsRedirectChain(t *testing.T) {
 	}
 }
 
+func TestGetRecordsBlockedRedirectWithoutQuery(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://other.example.org/path?state=private#section", http.StatusMovedPermanently)
+	}))
+	defer srv.Close()
+
+	resp, err := fetch.New(fetch.Options{}).Get(context.Background(), endpointFor(t, srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != http.StatusMovedPermanently || !resp.RedirectBlocked ||
+		resp.RedirectDestination != "https://other.example.org/path" {
+		t.Fatalf("unexpected blocked redirect: %+v", resp)
+	}
+}
+
 func TestGetStopsAtMaxRedirects(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
