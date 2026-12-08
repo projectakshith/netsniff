@@ -20,7 +20,7 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 		return err
 	}
 	for {
-		if _, err := fmt.Fprint(r.w, "\n[1] findings  [2] hosts & dns  [3] endpoints\n[4] http & tls  [5] coverage  [0] overview\nsection or [enter] to finish › "); err != nil {
+		if _, err := fmt.Fprint(r.w, "\n[1] findings  [2] hosts & dns  [3] api & endpoints\n[4] http & tls  [5] coverage  [0] overview\nsection or [enter] to finish › "); err != nil {
 			return err
 		}
 		if !reader.Scan() {
@@ -47,24 +47,13 @@ func (r *Writer) Explore(input io.Reader, res *engine.Result) error {
 
 // Overview prints the results most readers need before opening details.
 func (r *Writer) Overview(res *engine.Result) error {
-	status := "unavailable"
-	tls := "—"
-	if res.Page != nil && res.Page.Response != nil {
-		response := res.Page.Response
-		status = fmt.Sprintf("%d · %d ms", response.Status, response.Duration.Milliseconds())
-		if response.TLS != nil {
-			tls = strings.ToLower(response.TLS.VersionName())
-		}
-	}
 	buffer := bufio.NewWriter(r.w)
-	fmt.Fprintf(buffer, "\n%s  %s\n\n", r.colour(ansiBold, "scan overview"), res.Target.String())
+	fmt.Fprintf(buffer, "\n%s  %s\n", r.colour(ansiBold, "scan overview"), res.Target.String())
+	serverBox(buffer, res)
+	overviewInventory(buffer, res)
 	table := tabwriter.NewWriter(buffer, 0, 0, 3, ' ', 0)
-	fmt.Fprintf(table, "  web\thttp %s\t%s\n", status, tls)
-	fmt.Fprintf(table, "  inventory\t%d hosts\t%d endpoints\n", res.Graph.HostCount(), res.Graph.EndpointCount())
+	fmt.Fprintf(table, "\n  inventory\t%d hosts\t%d endpoints\n", res.Graph.HostCount(), res.Graph.EndpointCount())
 	fmt.Fprintf(table, "  coverage\t%d fetched\t%d failed · %d skipped\n", res.Fetched, res.Failed, res.Skipped)
-	if sub := res.Subdomains; sub != nil {
-		fmt.Fprintf(table, "  subdomains\t%d discovered\t%d resolved · %d unchecked\n", sub.Discovered, sub.Resolved, len(sub.Unchecked))
-	}
 	counts := res.Findings.CountBySeverity()
 	fmt.Fprintf(table, "  findings\t%d total\t%d critical · %d high · %d medium\n",
 		res.Findings.Len(), counts[finding.SeverityCritical], counts[finding.SeverityHigh], counts[finding.SeverityMedium])
@@ -102,7 +91,7 @@ func (r *Writer) openSection(reader *bufio.Scanner, res *engine.Result, choice s
 		title = "hosts & dns"
 		section.hosts(res)
 	case "3":
-		title = "endpoints"
+		title = "api & endpoints"
 		section.endpoints(res)
 	case "4":
 		title = "http & tls"
@@ -204,7 +193,13 @@ func (r *Writer) hosts(res *engine.Result) {
 func (r *Writer) endpoints(res *engine.Result) {
 	if len(res.Observations) > 0 {
 		rows := append([]engine.Observation(nil), res.Observations...)
-		sort.SliceStable(rows, func(i, j int) bool { return rows[i].RequestedURL < rows[j].RequestedURL })
+		sort.SliceStable(rows, func(i, j int) bool {
+			a, b := rows[i], rows[j]
+			if aAPI, bAPI := apiCandidate(a.RequestedURL, a.ContentType), apiCandidate(b.RequestedURL, b.ContentType); aAPI != bAPI {
+				return aAPI
+			}
+			return a.RequestedURL < b.RequestedURL
+		})
 		table := tabwriter.NewWriter(r.w, 0, 0, 3, ' ', 0)
 		fmt.Fprintln(table, "  outcome\tstatus\ttime\turl")
 		for _, row := range rows {

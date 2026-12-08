@@ -1,0 +1,53 @@
+package report
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/projectakshith/netsniff/internal/asset"
+	"github.com/projectakshith/netsniff/internal/engine"
+	"github.com/projectakshith/netsniff/internal/finding"
+)
+
+func TestOverviewPrioritizesServerAPIsAndSubdomains(t *testing.T) {
+	host := asset.Host{Name: "example.com", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")}}
+	res := &engine.Result{Host: host, Graph: asset.NewGraph(), Findings: finding.NewSet(),
+		Subdomains: &engine.SubdomainInventory{Domain: host.Name, Discovered: 2, Resolved: 1},
+		Page:       &asset.Snapshot{Response: &asset.Response{Status: 200, Headers: http.Header{"Server": {"fixture"}}}},
+		Observations: []engine.Observation{
+			{RequestedURL: "https://example.com/api/items", Status: 200, ContentType: "application/json"},
+			{RequestedURL: "https://example.com/manifest.json", Status: 200, ContentType: "application/json"},
+			{RequestedURL: "https://example.com/style.css", Status: 200, ContentType: "text/css"},
+		},
+	}
+	res.Graph.AddHost(host)
+	res.Graph.AddHost(asset.Host{Name: "app.example.com", IPs: host.IPs})
+	var output bytes.Buffer
+	if err := NewWriter(&output, Options{}).Overview(res); err != nil {
+		t.Fatal(err)
+	}
+	got := output.String()
+	for _, expected := range []string{"╭", "server details", "server  fixture", "api candidates (1)", "/api/items", "subdomains (2 discovered · 1 resolved)", "app.example.com"} {
+		if !strings.Contains(got, expected) {
+			t.Errorf("missing %q in %s", expected, got)
+		}
+	}
+	if strings.Contains(got, "style.css") || strings.Contains(got, "manifest.json") {
+		t.Fatal(got)
+	}
+	output.Reset()
+	if err := JSON(&output, res); err != nil {
+		t.Fatal(err)
+	}
+	var saved jsonReport
+	if err := json.Unmarshal(output.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.APICandidates) != 1 || saved.APICandidates[0] != res.Observations[0].RequestedURL {
+		t.Fatal(output.String())
+	}
+}

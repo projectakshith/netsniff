@@ -268,6 +268,7 @@ type responseSummary struct {
 }
 
 type jsonReport struct {
+	APICandidates  []string                   `json:"api_candidates"`
 	Observations   []engine.Observation       `json:"http_observations"`
 	StageElapsedMS map[string]int64           `json:"stage_elapsed_ms,omitempty"`
 	SchemaVersion  int                        `json:"schema_version"`
@@ -290,11 +291,15 @@ func JSON(w io.Writer, res *engine.Result) error {
 	}
 	out := jsonReport{
 		StageElapsedMS: res.StageElapsedMS,
+		APICandidates:  []string{},
 		Observations:   append([]engine.Observation{}, res.Observations...),
 		SchemaVersion:  1, Target: res.Target.String(), Subdomains: res.Subdomains,
 		Hosts: []asset.Host{}, Endpoints: []string{}, Findings: []finding.Finding{},
 		Fetched: res.Fetched, Failed: res.Failed, Skipped: res.Skipped,
 		Errors: append([]string{}, res.Errors...),
+	}
+	for _, entry := range apiObservations(res) {
+		out.APICandidates = append(out.APICandidates, entry.RequestedURL)
 	}
 	sort.Strings(out.Errors)
 	sort.SliceStable(out.Observations, func(i, j int) bool {
